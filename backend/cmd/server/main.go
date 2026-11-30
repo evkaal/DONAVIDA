@@ -94,6 +94,8 @@ func main() {
 	mux.HandleFunc("/api/admin/resumen", handlers.GetAdminResumen)
 	// Prueba de correo con Resend (solo admin general): POST /api/admin/test-email
 	mux.HandleFunc("/api/admin/test-email", handlers.TestEmail)
+	// Revisión de stock bajo y aviso a donantes (solo admin general): POST /api/admin/notificar-stock-bajo
+	mux.HandleFunc("/api/admin/notificar-stock-bajo", handlers.NotificarStockBajoAdmin)
 	mux.HandleFunc("/api/dashboard/stats", handlers.GetDashboardStats)
 	mux.HandleFunc("/api/dashboard/stock-tipos", handlers.GetStockPorTipo)
 	mux.HandleFunc("/api/dashboard/actividad", handlers.GetActividadReciente)

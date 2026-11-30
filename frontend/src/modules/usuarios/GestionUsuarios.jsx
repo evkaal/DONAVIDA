@@ -360,7 +360,6 @@ export default function GestionUsuarios({
                 <span>Correo electrónico</span>
                 <span>Rol</span>
                 <span>Institución</span>
-                <span>Estado</span>
                 <span>Fecha de alta</span>
                 <span>Acciones</span>
               </div>
@@ -376,41 +375,39 @@ export default function GestionUsuarios({
                 </div>
               ) : (
                 usuariosFiltrados.map((u) => (
-                  <div className="usuarios-table-row" key={u.id} style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', padding: '12px 16px', alignItems: 'center', borderBottom: '1px solid #f1f5f9' }}>
+                  <div className="usuarios-table-row" key={u.id} style={{ display: 'grid', gridTemplateColumns: '2fr 2fr 1.3fr 1.8fr 1.2fr 1fr', padding: '12px 16px', alignItems: 'center', borderBottom: '1px solid #f1f5f9' }}>
                     <span>{u.nombre}</span>
                     <span>{u.email}</span>
                     <span>{nombreRolLegible(u.rol)}</span>
                     <span>{u.institucion}</span>
-                    <span>
-                      <span style={{ padding: '4px 8px', borderRadius: '12px', fontSize: '0.8rem', backgroundColor: u.activo ? '#dcfce7' : '#f1f5f9', color: u.activo ? '#166534' : '#64748b' }}>
-                        {u.activo ? 'Activo' : 'Dado de baja'}
-                      </span>
-                    </span>
                     <span>{u.created_at ? u.created_at.substring(0, 10) : 'N/A'}</span>
                     <span style={{ display: 'flex', gap: '6px' }}>
                       {u.activo ? (
                         <button
                           type="button"
                           onClick={() => handleCambiarEstado(u)}
-                          style={{ background: '#fef3c7', color: '#92400e', border: 'none', padding: '6px 12px', borderRadius: '6px', cursor: 'pointer', fontWeight: 600 }}
+                          title="Dar de baja (ya no podrá iniciar sesión hasta que se reactive)"
+                          style={{ background: '#fef3c7', color: '#92400e', border: 'none', padding: '6px', borderRadius: '6px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                         >
-                          Dar de baja
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><line x1="17" y1="8" x2="22" y2="13" /><line x1="22" y1="8" x2="17" y2="13" /></svg>
                         </button>
                       ) : (
                         <button
                           type="button"
                           onClick={() => handleCambiarEstado(u)}
-                          style={{ background: '#dcfce7', color: '#166534', border: 'none', padding: '6px 12px', borderRadius: '6px', cursor: 'pointer', fontWeight: 600 }}
+                          title="Reactivar (volverá a poder iniciar sesión)"
+                          style={{ background: '#dcfce7', color: '#166534', border: 'none', padding: '6px', borderRadius: '6px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                         >
-                          Reactivar
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><polyline points="16 11 18 13 22 9" /></svg>
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={() => handleEliminar(u.id)}
-                        style={{ background: '#fee2e2', color: '#dc2626', border: 'none', padding: '6px 12px', borderRadius: '6px', cursor: 'pointer', fontWeight: 600 }}
+                        title="Eliminar usuario"
+                        style={{ background: '#fee2e2', color: '#dc2626', border: 'none', padding: '6px', borderRadius: '6px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                       >
-                        Eliminar
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
                       </button>
                     </span>
                   </div>

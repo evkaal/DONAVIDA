@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import Login from './modules/login';
 import Dashboard from './modules/dashboard';
 import GestionUsuarios from './modules/usuarios';
+import GestionInstituciones from './modules/insti/GestionInstituciones';
 import RegistroUnidades from './modules/registroUnidades';
 import StockInventario from './modules/stockInventario/StockInventario';
 import Historico from './modules/historico';
@@ -33,6 +34,27 @@ function App() {
   // Sin sesión: pantalla de Login
   if (!usuario) {
     return <Login onLoginSuccess={(datosUsuario) => setUsuario(datosUsuario)} />;
+  }
+
+  // Módulo: Instituciones (solo admin general, rol_id 1). Si otro rol
+  // llega aquí por estado viejo, se le muestra el Dashboard en vez del módulo.
+  if (moduloApp === 'instituciones') {
+    if (Number(usuario?.rol_id) !== 1) {
+      return (
+        <Dashboard
+          usuario={usuario}
+          onLogout={handleLogout}
+          onCambiarModulo={setModuloApp}
+        />
+      );
+    }
+    return (
+      <GestionInstituciones
+        usuario={usuario}
+        onCambiarModulo={setModuloApp}
+        onLogout={handleLogout}
+      />
+    );
   }
 
   // Módulo: Gestión de Usuarios (Admin). El personal médico (rol_id 3)

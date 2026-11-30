@@ -9,7 +9,6 @@ import {
   getAdminResumen,
 } from "../../services/dashboardService";
 import { obtenerStockInstitucion } from "../../services/stockService";
-import { eliminarInstitucion } from "../../services/usuariosService";
 import ModalAviso from "../../components/common/ModalAviso";
 
 // Dashboard es SOLO dashboard. El cambio de módulo lo resuelve App.jsx:
@@ -33,45 +32,15 @@ export default function Dashboard({ usuario, onLogout, onCambiarModulo }) {
   // registradas y solicitudes recientes. Antes era un estado vacío fijo
   // y la tabla nunca mostraba nada.
   const [actividadReciente, setActividadReciente] = useState([]);
-  // Eliminar institución (solo admin general): confirmación y aviso.
-  const [confirmarEliminarInst, setConfirmarEliminarInst] = useState(null);
-  const [avisoAdmin, setAvisoAdmin] = useState(null);
 
   // Validación basada estrictamente en el rol_id devuelto por la base de datos y el JWT
   const esAdminGen = usuario?.rol_id === 1;
   const esAdmin = esAdminGen || usuario?.rol_id === 2;
 
-  // Resumen de admin (totales + instituciones): se recarga tras eliminar
-  // una institución para que la lista se actualice sin recargar la página.
+  // Resumen de admin (totales del sistema) para los KPI del admin general.
   const cargarResumenAdmin = async () => {
     const resumen = await getAdminResumen();
     if (resumen) setAdminResumen(resumen);
-  };
-
-  // Eliminar institución (solo la ve el admin general, que es el único
-  // que ve esta tarjeta). Si el backend responde 409 (tiene usuarios,
-  // unidades o solicitudes), se muestra el motivo tal cual.
-  const confirmarEliminarInstitucion = async () => {
-    if (!confirmarEliminarInst) return;
-    const inst = confirmarEliminarInst;
-    setConfirmarEliminarInst(null);
-    try {
-      await eliminarInstitucion(inst.id);
-      setAvisoAdmin({
-        titulo: "Institución eliminada",
-        mensaje: `La institución ${inst.nombre} se eliminó con éxito.`,
-      });
-      await cargarResumenAdmin();
-    } catch (err) {
-      const msg = err?.response?.data;
-      setAvisoAdmin({
-        titulo: "No se pudo eliminar",
-        mensaje:
-          typeof msg === "string" && msg
-            ? msg
-            : "No se pudo eliminar la institución.",
-      });
-    }
   };
 
   useEffect(() => {
@@ -132,7 +101,6 @@ export default function Dashboard({ usuario, onLogout, onCambiarModulo }) {
   );
 
   const totalesAdmin = adminResumen?.totales || {};
-  const institucionesAdmin = adminResumen?.instituciones || [];
 
   return (
     <div className="dona-page-wrapper dash-wrapper">
@@ -325,110 +293,66 @@ export default function Dashboard({ usuario, onLogout, onCambiarModulo }) {
               </div>
             </div>
 
-            {esAdminGen ? (
-              <div className="dash-card">
-                <div className="dash-card-header">
-                  <div>
-                    <h2 className="dash-card-title">Instituciones</h2>
-                    <p className="dash-card-subtitle">Usuarios, unidades y solicitudes por institución</p>
-                  </div>
-                  <button type="button" className="dash-card-link" onClick={() => irA("usuarios")} style={{ background: "none", border: "none", cursor: "pointer" }}>
-                    Ver usuarios
-                  </button>
+            <div className="dash-card">
+              <div className="dash-card-header">
+                <div>
+                  <h2 className="dash-card-title">Solicitudes recientes</h2>
                 </div>
-                <div className="dash-requests-body" style={{ padding: "8px 0" }}>
-                  {cargando && institucionesAdmin.length === 0 ? (
-                    <span style={{ color: "#64748b", fontSize: "0.9rem" }}>Cargando instituciones...</span>
-                  ) : institucionesAdmin.length === 0 ? (
-                    <span style={{ color: "#64748b", fontSize: "0.9rem" }}>No hay instituciones registradas.</span>
-                  ) : (
-                    institucionesAdmin.map((inst) => (
-                      <div key={inst.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 0", borderBottom: "1px solid #f1f5f9" }}>
-                        <div>
-                          <h4 style={{ margin: "0 0 2px 0", fontSize: "0.95rem", color: "#1e293b", fontWeight: "600" }}>{inst.nombre}</h4>
-                          <span style={{ fontSize: "0.85rem", color: "#64748b" }}>
-                            {inst.usuarios} usuarios · {inst.unidadesDisponibles} unidades disponibles
-                          </span>
-                        </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                          <div style={{ display: "flex", alignItems: "center", backgroundColor: inst.solicitudesPendientes > 0 ? "#fef3c7" : "#dcfce7", color: inst.solicitudesPendientes > 0 ? "#b45309" : "#15803d", padding: "4px 12px", borderRadius: "20px", fontSize: "0.85rem", fontWeight: "600", gap: "6px" }}>
-                            {inst.solicitudesPendientes} pendientes
+                <button type="button" className="dash-card-link" onClick={() => irA("historico")} style={{ background: "none", border: "none", cursor: "pointer" }}>
+                  Ver todas
+                </button>
+              </div>
+
+              <div className="dash-requests-body" style={{ padding: "8px 0" }}>
+                {solicitudesRecientes.length === 0 ? (
+                  <span style={{ color: "#64748b", fontSize: "0.9rem" }}>
+                    No hay solicitudes recientes registradas.
+                  </span>
+                ) : (
+                  solicitudesRecientes.map((sol, index) => {
+                    const estadoLower = (sol.estado || "").toLowerCase();
+                    let badgeBg = "#dcfce7";
+                    let badgeColor = "#15803d";
+                    let dotColor = "#22c55e";
+
+                    if (estadoLower.includes("urgente")) {
+                      badgeBg = "#fee2e2";
+                      badgeColor = "#991b1b";
+                      dotColor = "#dc2626";
+                    } else if (estadoLower.includes("pendiente")) {
+                      badgeBg = "#fef3c7";
+                      badgeColor = "#b45309";
+                      dotColor = "#d97706";
+                    }
+
+                    return (
+                      <div key={`${sol.id}-${index}`} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 0", borderBottom: "1px solid #f1f5f9" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
+                          <div style={{ width: "48px", height: "48px", backgroundColor: "#fdf2f2", borderRadius: "12px", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "700", color: "#991b1b", fontSize: "1rem", flexShrink: 0 }}>
+                            {sol.tipoSangre}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmarEliminarInst(inst)}
-                            title="Eliminar institución (solo si no tiene usuarios, unidades ni solicitudes)"
-                            style={{ background: "none", border: "1px solid #fecaca", color: "#dc2626", borderRadius: "8px", padding: "4px 10px", fontSize: "0.85rem", fontWeight: "600", cursor: "pointer" }}
-                          >
-                            Eliminar
-                          </button>
+                          <div>
+                            <h4 style={{ margin: "0 0 2px 0", fontSize: "0.95rem", color: "#1e293b", fontWeight: "600" }}>{sol.institucion}</h4>
+                            <span style={{ fontSize: "0.85rem", color: "#64748b" }}>
+                              SOL-{sol.id} · {sol.unidades} unidades
+                            </span>
+                          </div>
+                        </div>
+
+                        <div style={{ display: "flex", alignItems: "center", backgroundColor: badgeBg, color: badgeColor, padding: "4px 12px", borderRadius: "20px", fontSize: "0.85rem", fontWeight: "600", gap: "6px" }}>
+                          <span style={{ width: "6px", height: "6px", borderRadius: "50%", backgroundColor: dotColor }}></span>
+                          {sol.estado}
                         </div>
                       </div>
-                    ))
-                  )}
-                </div>
+                    );
+                  })
+                )}
               </div>
-            ) : (
-              <div className="dash-card">
-                <div className="dash-card-header">
-                  <div>
-                    <h2 className="dash-card-title">Solicitudes recientes</h2>
-                  </div>
-                  <button type="button" className="dash-card-link" onClick={() => irA("historico")} style={{ background: "none", border: "none", cursor: "pointer" }}>
-                    Ver todas
-                  </button>
-                </div>
-
-                <div className="dash-requests-body" style={{ padding: "8px 0" }}>
-                  {solicitudesRecientes.length === 0 ? (
-                    <span style={{ color: "#64748b", fontSize: "0.9rem" }}>
-                      No hay solicitudes recientes registradas.
-                    </span>
-                  ) : (
-                    solicitudesRecientes.map((sol, index) => {
-                      const estadoLower = (sol.estado || "").toLowerCase();
-                      let badgeBg = "#dcfce7";
-                      let badgeColor = "#15803d";
-                      let dotColor = "#22c55e";
-
-                      if (estadoLower.includes("urgente")) {
-                        badgeBg = "#fee2e2";
-                        badgeColor = "#991b1b";
-                        dotColor = "#dc2626";
-                      } else if (estadoLower.includes("pendiente")) {
-                        badgeBg = "#fef3c7";
-                        badgeColor = "#b45309";
-                        dotColor = "#d97706";
-                      }
-
-                      return (
-                        <div key={`${sol.id}-${index}`} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 0", borderBottom: "1px solid #f1f5f9" }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
-                            <div style={{ width: "48px", height: "48px", backgroundColor: "#fdf2f2", borderRadius: "12px", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "700", color: "#991b1b", fontSize: "1rem", flexShrink: 0 }}>
-                              {sol.tipoSangre}
-                            </div>
-                            <div>
-                              <h4 style={{ margin: "0 0 2px 0", fontSize: "0.95rem", color: "#1e293b", fontWeight: "600" }}>{sol.institucion}</h4>
-                              <span style={{ fontSize: "0.85rem", color: "#64748b" }}>
-                                SOL-{sol.id} · {sol.unidades} unidades
-                              </span>
-                            </div>
-                          </div>
-
-                          <div style={{ display: "flex", alignItems: "center", backgroundColor: badgeBg, color: badgeColor, padding: "4px 12px", borderRadius: "20px", fontSize: "0.85rem", fontWeight: "600", gap: "6px" }}>
-                            <span style={{ width: "6px", height: "6px", borderRadius: "50%", backgroundColor: dotColor }}></span>
-                            {sol.estado}
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            )}
+            </div>
           </section>
 
-          {/* ACTIVIDAD RECIENTE (TABLA) */}
+          {/* ACTIVIDAD RECIENTE (TABLA) — solo admin de institución y médico; el admin general no la ve */}
+          {!esAdminGen && (
           <section className="dash-card">
             <div className="dash-table-blank-body">
               <div className="dash-activity-section" style={{ backgroundColor: "#ffffff", borderRadius: "12px", padding: "24px", boxShadow: "0 1px 3px rgba(0,0,0,0.05)", marginTop: "24px" }}>
@@ -479,31 +403,10 @@ export default function Dashboard({ usuario, onLogout, onCambiarModulo }) {
               </div>
             </div>
           </section>
+          )}
         </main>
       </div>
 
-      {/* Confirmación para eliminar una institución (solo admin general) */}
-      <ModalAviso
-        isOpen={Boolean(confirmarEliminarInst)}
-        tipo="confirmacion"
-        titulo="Eliminar institución"
-        mensaje={
-          confirmarEliminarInst
-            ? `¿Estás seguro de eliminar ${confirmarEliminarInst.nombre}? Solo se puede borrar si no tiene usuarios, unidades ni solicitudes asociadas.`
-            : ""
-        }
-        onClose={() => setConfirmarEliminarInst(null)}
-        textoAceptar="Eliminar"
-        onAceptar={confirmarEliminarInstitucion}
-      />
-
-      {/* Resultado de la eliminación (éxito o motivo del 409) */}
-      <ModalAviso
-        isOpen={Boolean(avisoAdmin)}
-        titulo={avisoAdmin?.titulo || "Aviso"}
-        mensaje={avisoAdmin?.mensaje || ""}
-        onClose={() => setAvisoAdmin(null)}
-      />
     </div>
   );
 }
