@@ -106,19 +106,49 @@ export default function GestionInstituciones({
             </button>
           </section>
 
-          {/* TARJETAS KPI */}
+          {/* TARJETAS KPI (mismo estilo que el Dashboard: icono, número en negrita y subtítulo) */}
           <section style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "16px", marginBottom: "24px" }}>
             <div className="dash-kpi-card">
-              <span className="dash-kpi-label">Instituciones registradas</span>
-              <div className="dash-kpi-value">{totales ? totales.instituciones : "—"}</div>
+              <div className="dash-kpi-top">
+                <span className="dash-kpi-title">Instituciones registradas</span>
+                <div className="dash-kpi-icon-badge badge-blue-subtle">
+                  <img src="/assets/iconos_registroU/edificio.png" alt="Instituciones" className="dash-nav-icon-img" />
+                </div>
+              </div>
+              <div className="dash-kpi-value-area">
+                <h3 className="dash-kpi-number">{totales ? totales.instituciones : "—"}</h3>
+              </div>
+              <div className="dash-kpi-footer">
+                <span className="dash-kpi-subtext-muted">Hospitales y bancos de sangre</span>
+              </div>
             </div>
             <div className="dash-kpi-card">
-              <span className="dash-kpi-label">Unidades disponibles</span>
-              <div className="dash-kpi-value">{totales ? totales.unidadesDisponibles : "—"}</div>
+              <div className="dash-kpi-top">
+                <span className="dash-kpi-title">Unidades disponibles</span>
+                <div className="dash-kpi-icon-badge badge-red-subtle">
+                  <img src="/assets/iconos_dash/sangre.png" alt="Unidades disponibles" className="dash-nav-icon-img" />
+                </div>
+              </div>
+              <div className="dash-kpi-value-area">
+                <h3 className="dash-kpi-number">{totales ? totales.unidadesDisponibles : "—"}</h3>
+              </div>
+              <div className="dash-kpi-footer">
+                <span className="dash-kpi-subtext-muted">En toda la red</span>
+              </div>
             </div>
             <div className="dash-kpi-card">
-              <span className="dash-kpi-label">Solicitudes pendientes</span>
-              <div className="dash-kpi-value">{totales ? totales.solicitudesPendientes : "—"}</div>
+              <div className="dash-kpi-top">
+                <span className="dash-kpi-title">Solicitudes pendientes</span>
+                <div className="dash-kpi-icon-badge badge-orange-subtle">
+                  <img src="/assets/iconos_dash/bandeja.png" alt="Solicitudes pendientes" className="dash-nav-icon-img" />
+                </div>
+              </div>
+              <div className="dash-kpi-value-area">
+                <h3 className="dash-kpi-number">{totales ? totales.solicitudesPendientes : "—"}</h3>
+              </div>
+              <div className="dash-kpi-footer">
+                <span className="dash-kpi-subtext-muted">En toda la red</span>
+              </div>
             </div>
           </section>
 

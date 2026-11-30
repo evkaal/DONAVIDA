@@ -880,21 +880,25 @@ func GetAptitudMovil(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type aptitud struct {
-		EsApto      bool    `json:"es_apto"`
-		Titulo      string  `json:"titulo"`
-		Mensaje     string  `json:"mensaje"`
-		TextoEstado string  `json:"texto_estado"`
-		TextoFecha  string  `json:"texto_fecha"`
-		Progreso    float64 `json:"progreso"`
+		EsApto        bool    `json:"es_apto"`
+		Titulo        string  `json:"titulo"`
+		Mensaje       string  `json:"mensaje"`
+		TextoEstado   string  `json:"texto_estado"`
+		TextoFecha    string  `json:"texto_fecha"`
+		Progreso      float64 `json:"progreso"`
+		ProximaFecha  *string `json:"proxima_fecha"`
+		DiasRestantes int     `json:"dias_restantes"`
 	}
 
 	sinDonaciones := aptitud{
-		EsApto:      true,
-		Titulo:      "¡Felicidades!",
-		Mensaje:     "Aún no registras donaciones. Cuando dones, aquí verás cuándo podrás volver a hacerlo.",
-		TextoEstado: "Listo para donar",
-		TextoFecha:  "Sin donaciones registradas",
-		Progreso:    1.0,
+		EsApto:        true,
+		Titulo:        "¡Felicidades!",
+		Mensaje:       "Aún no registras donaciones. Cuando dones, aquí verás cuándo podrás volver a hacerlo.",
+		TextoEstado:   "Listo para donar",
+		TextoFecha:    "Sin donaciones registradas",
+		Progreso:      1.0,
+		ProximaFecha:  nil,
+		DiasRestantes: 0,
 	}
 	var ultimaFecha time.Time
 	var componente string
@@ -920,15 +924,18 @@ func GetAptitudMovil(w http.ResponseWriter, r *http.Request) {
 		diasPasados = 0
 	}
 	proxima := ultima.AddDate(0, 0, intervalo)
+	proximaStr := proxima.Format("2006-01-02")
 
 	if diasPasados >= intervalo {
 		writeJSON(w, http.StatusOK, aptitud{
-			EsApto:      true,
-			Titulo:      "¡Felicidades!",
-			Mensaje:     "Ya eres apto para volver a donar y salvar vidas.",
-			TextoEstado: "Listo para donar",
-			TextoFecha:  "Apto desde el " + formatFechaMovil(proxima),
-			Progreso:    1.0,
+			EsApto:        true,
+			Titulo:        "¡Felicidades!",
+			Mensaje:       "Ya eres apto para volver a donar y salvar vidas.",
+			TextoEstado:   "Listo para donar",
+			TextoFecha:    "Apto desde el " + formatFechaMovil(proxima),
+			Progreso:      1.0,
+			ProximaFecha:  &proximaStr,
+			DiasRestantes: 0,
 		})
 		return
 	}
@@ -945,12 +952,14 @@ func GetAptitudMovil(w http.ResponseWriter, r *http.Request) {
 		textoEstado = "Falta 1 día"
 	}
 	writeJSON(w, http.StatusOK, aptitud{
-		EsApto:      false,
-		Titulo:      "Aún no puedes donar",
-		Mensaje:     "Tu cuerpo se está recuperando.",
-		TextoEstado: textoEstado,
-		TextoFecha:  "Podrás donar el " + formatFechaMovil(proxima),
-		Progreso:    progreso,
+		EsApto:        false,
+		Titulo:        "Aún no puedes donar",
+		Mensaje:       "Tu cuerpo se está recuperando.",
+		TextoEstado:   textoEstado,
+		TextoFecha:    "Podrás donar el " + formatFechaMovil(proxima),
+		Progreso:      progreso,
+		ProximaFecha:  &proximaStr,
+		DiasRestantes: faltan,
 	})
 }
 
