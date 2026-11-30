@@ -97,6 +97,8 @@ export default function Navbar({
 
       {/* Notificaciones y Perfil */}
       <div className="dona-topbar-actions">
+        {/* Campana de notificaciones: el admin general no recibe avisos, así que no la ve */}
+        {!esAdminGen && (
         <div className="dona-notif-wrapper">
           <button
             type="button"
@@ -144,6 +146,7 @@ export default function Navbar({
             </>
           )}
         </div>
+        )}
 
         {/* Perfil del usuario */}
         <div className="dona-user-profile">

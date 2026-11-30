@@ -160,6 +160,21 @@ export default function Sidebar({ usuario, moduloActivo = 'dashboard', onCambiar
                   <span className="dona-nav-text">Gestión de usuarios</span>
                 </button>
               </li>
+              {/* Instituciones: solo el admin general (rol 1) */}
+              {esAdminGen && (
+                <li className="dona-nav-item">
+                  <button
+                    type="button"
+                    className={`dona-nav-link ${moduloActivo === 'instituciones' ? 'active' : ''}`}
+                    onClick={() => handleNavClick('instituciones')}
+                  >
+                    <span className="dona-nav-icon">
+                      <img src="/assets/iconos_registroU/edificio.png" alt="Instituciones" className="dona-nav-icon-img" />
+                    </span>
+                    <span className="dona-nav-text">Instituciones</span>
+                  </button>
+                </li>
+              )}
             </ul>
           </div>
         )}

@@ -391,6 +391,10 @@ func RegisterUsuarioMovil(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	// Aviso de stock bajo (corrección 5): si su tipo de sangre está en
+	// mínimos, el donante nuevo recibe la solicitud de una vez.
+	go notificarDonanteNuevoSiStockBajo(nuevoID, tipoSangre)
+
 	// Token JWT para que la app entre directo (mismo formato que Login).
 	expirationTime := time.Now().Add(24 * time.Hour)
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims{

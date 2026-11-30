@@ -844,17 +844,17 @@ func RegistrarSalida(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Buscar la unidad por id numérico o por código (folio UN-XXXX).
-	var unidadID, unidadInstID int
+	var unidadID, unidadInstID, unidadTipoSangreID int
 	var codigoUnidad, estadoActual string
 	var errBuscar error
 	consultaUnidad := `
-		SELECT h.id, h.institucion_id, h.codigo_unidad, eh.nombre
+		SELECT h.id, h.institucion_id, h.tipo_sangre_id, h.codigo_unidad, eh.nombre
 		FROM hemocomponentes h JOIN estados_hemocomponente eh ON eh.id = h.estado_id
 		WHERE %s = $1`
 	if _, errNum := strconv.Atoi(identificador); errNum == nil {
-		errBuscar = database.DB.QueryRow(fmt.Sprintf(consultaUnidad, "h.id"), identificador).Scan(&unidadID, &unidadInstID, &codigoUnidad, &estadoActual)
+		errBuscar = database.DB.QueryRow(fmt.Sprintf(consultaUnidad, "h.id"), identificador).Scan(&unidadID, &unidadInstID, &unidadTipoSangreID, &codigoUnidad, &estadoActual)
 	} else {
-		errBuscar = database.DB.QueryRow(fmt.Sprintf(consultaUnidad, "h.codigo_unidad"), identificador).Scan(&unidadID, &unidadInstID, &codigoUnidad, &estadoActual)
+		errBuscar = database.DB.QueryRow(fmt.Sprintf(consultaUnidad, "h.codigo_unidad"), identificador).Scan(&unidadID, &unidadInstID, &unidadTipoSangreID, &codigoUnidad, &estadoActual)
 	}
 	if errBuscar != nil {
 		http.Error(w, "Unidad no encontrada", http.StatusNotFound)
@@ -877,6 +877,10 @@ func RegistrarSalida(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Error al registrar la salida de la unidad", http.StatusInternalServerError)
 		return
 	}
+	// Aviso a donantes (corrección 5): si con esta salida el stock de
+	// ese tipo acaba de entrar en mínimos, se avisa a los donantes de
+	// ese tipo que nunca han donado.
+	go revisarStockBajoTrasSalida(unidadTipoSangreID)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"mensaje": "Salida registrada con éxito",
 		"id":      unidadID,
