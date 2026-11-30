@@ -1142,11 +1142,28 @@ func RegistrarInstitucion(w http.ResponseWriter, r *http.Request) {
 	var colNombre, colCP string
 	_ = database.DB.QueryRow(`SELECT nombre, codigo_postal FROM colonias WHERE id = $1`, coloniaID).Scan(&colNombre, &colCP)
 
+	// Geocodificación automática (Nominatim/OpenStreetMap, gratis): busca
+	// las coordenadas de la dirección y las guarda, para que la institución
+	// nazca ya con pin, distancia y ruta en el mapa. Best-effort: si no se
+	// encuentra, queda sin coordenadas (como antes) y se ponen después con
+	// un UPDATE; el registro no falla por esto. El mapa sigue siendo
+	// Mapbox: Nominatim solo convierte la dirección en números.
+	lat, lon := 0.0, 0.0
+	if la, lo, ok := geocodificarInstitucion(input.Nombre, input.CalleNumero, colNombre, colCP); ok {
+		if _, errGeo := database.DB.Exec(`UPDATE instituciones SET latitud = $1, longitud = $2 WHERE id = $3`, la, lo, nuevoID); errGeo == nil {
+			lat, lon = la, lo
+		} else {
+			log.Printf("Geocodificación: no se pudo guardar (%v)", errGeo)
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"mensaje": "Institución registrada con éxito",
-		"id":      nuevoID,
+		"mensaje":  "Institución registrada con éxito",
+		"id":       nuevoID,
+		"latitud":  lat,
+		"longitud": lon,
 		"colonia": map[string]interface{}{
 			"id":            coloniaID,
 			"nombre":        colNombre,
