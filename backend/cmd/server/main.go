@@ -152,6 +152,9 @@ func main() {
 	mux.HandleFunc("/api/auth/register", handlers.RegisterUsuarioMovil)
 	mux.HandleFunc("/api/auth/profile", handlers.GetPerfilMovil)
 	mux.HandleFunc("/api/auth/logout", handlers.LogoutMovil)
+	// Recuperación de contraseña (web y móvil): pedir código y restablecer.
+	mux.HandleFunc("/api/auth/recuperar", handlers.SolicitarRecuperacion)
+	mux.HandleFunc("/api/auth/restablecer", handlers.RestablecerPassword)
 
 	// Perfil del usuario móvil: GET lee, PUT actualiza ("Datos del usuario").
 	mux.HandleFunc("/api/donantes/perfil", func(w http.ResponseWriter, r *http.Request) {
@@ -166,6 +169,8 @@ func main() {
 	})
 	// Aptitud para donar del usuario móvil (Apto / Faltan N días).
 	mux.HandleFunc("/api/donantes/aptitud", handlers.GetAptitudMovil)
+	// Token FCM del donante para notificaciones push.
+	mux.HandleFunc("/api/donantes/fcm-token", handlers.GuardarFCMToken)
 
 	// Donaciones del usuario móvil: GET historial, POST registra una donación.
 	mux.HandleFunc("/api/donaciones", func(w http.ResponseWriter, r *http.Request) {
@@ -178,6 +183,22 @@ func main() {
 			http.Error(w, "Método no permitido", http.StatusMethodNotAllowed)
 		}
 	})
+	// Comprobante de donación: POST sube la imagen, GET sirve el archivo.
+	mux.HandleFunc("/api/donaciones/", handlers.ComprobanteDonacion)
+
+	// Citas para agendar donación: POST crea, GET lista las del donante.
+	mux.HandleFunc("/api/citas", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			handlers.ListarMisCitas(w, r)
+		case http.MethodPost:
+			handlers.CrearCita(w, r)
+		default:
+			http.Error(w, "Método no permitido", http.StatusMethodNotAllowed)
+		}
+	})
+	// Subrutas de citas: GET /api/citas/institucion y DELETE/PATCH /api/citas/{id}.
+	mux.HandleFunc("/api/citas/", handlers.CitasSubruta)
 
 	// Catálogos simples para formularios
 	mux.HandleFunc("/api/catalogos/tipos-institucion", handlers.GetTiposInstitucion)

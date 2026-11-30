@@ -172,6 +172,12 @@ func crearAvisoStockBajoMovil(usuarioMovilID int, tipoSangreNombre string, tipoS
 		log.Printf("Aviso stock bajo: no se pudo crear la notificación para el donante %d: %v", usuarioMovilID, err)
 		return false
 	}
+	// Push (FCM): si el donante tiene token, el aviso le llega aunque
+	// tenga la app cerrada. Best-effort, en goroutine.
+	if tok := fcmTokenDeDonante(usuarioMovilID); tok != "" {
+		titulo := fmt.Sprintf("Se necesita sangre tipo %s", tipoSangreNombre)
+		go enviarPushFCM(tok, titulo, mensaje)
+	}
 	return true
 }
 
