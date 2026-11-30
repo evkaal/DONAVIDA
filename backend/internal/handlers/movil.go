@@ -865,8 +865,9 @@ func notificarDonacionRegistradaMovil(usuarioMovilID, institucionID int, institu
 // ---------------------------------------------------------------------------
 // GET /api/donantes/aptitud — estado de aptitud del usuario móvil (modelo
 // DonorEligibilityModel de la app): si ya puede volver a donar o cuántos
-// días le faltan, según su última donación y la regla provisional de
-// intervalosAptitudDias.
+// días le faltan. La próxima fecha es la MÁXIMA sobre TODAS sus donaciones
+// (fecha_i + intervalo_i según intervalosAptitudDias): la donación más
+// restrictiva es la que manda, no solo la última.
 // ---------------------------------------------------------------------------
 
 func GetAptitudMovil(w http.ResponseWriter, r *http.Request) {
@@ -900,30 +901,58 @@ func GetAptitudMovil(w http.ResponseWriter, r *http.Request) {
 		ProximaFecha:  nil,
 		DiasRestantes: 0,
 	}
-	var ultimaFecha time.Time
-	var componente string
-	err := database.DB.QueryRow(`
+	// Se traen TODAS las donaciones: la restricción que manda es la
+	// próxima fecha MÁXIMA (fecha_i + intervalo_i), no solo la de la
+	// última donación. Ej.: sangre total el 29 nov (120 días) manda
+	// sobre plaquetas el 30 nov (15 días).
+	rows, err := database.DB.Query(`
 		SELECT d.fecha, th.componente
 		FROM donaciones d
 		JOIN tipos_hemocomponente th ON th.id = d.tipo_hemocomponente_id
 		WHERE d.usuario_movil_id = $1
-		ORDER BY d.fecha DESC, d.id DESC LIMIT 1`, sesion.ID).Scan(&ultimaFecha, &componente)
+		ORDER BY d.fecha DESC, d.id DESC`, sesion.ID)
 	if err != nil {
 		writeJSON(w, http.StatusOK, sinDonaciones)
 		return
 	}
+	defer rows.Close()
 
-	intervalo, ok := intervalosAptitudDias[componente]
-	if !ok {
-		intervalo = 120
+	var ultima time.Time // fecha de la donación que da la próxima máxima
+	var intervalo int    // intervalo de esa donación
+	var proxima time.Time
+	hayDonaciones := false
+	for rows.Next() {
+		var fecha time.Time
+		var componente string
+		if err := rows.Scan(&fecha, &componente); err != nil {
+			continue
+		}
+		intervalo_i, ok := intervalosAptitudDias[componente]
+		if !ok {
+			intervalo_i = 120
+		}
+		proxima_i := fechaSolo(fecha).AddDate(0, 0, intervalo_i)
+		if !hayDonaciones || proxima_i.After(proxima) {
+			hayDonaciones = true
+			proxima = proxima_i
+			ultima = fechaSolo(fecha)
+			intervalo = intervalo_i
+		}
 	}
+	if err := rows.Err(); err != nil {
+		writeJSON(w, http.StatusOK, sinDonaciones)
+		return
+	}
+	if !hayDonaciones {
+		writeJSON(w, http.StatusOK, sinDonaciones)
+		return
+	}
+
 	hoy := fechaSolo(time.Now())
-	ultima := fechaSolo(ultimaFecha)
 	diasPasados := int(hoy.Sub(ultima).Hours() / 24)
 	if diasPasados < 0 {
 		diasPasados = 0
 	}
-	proxima := ultima.AddDate(0, 0, intervalo)
 	proximaStr := proxima.Format("2006-01-02")
 
 	if diasPasados >= intervalo {
