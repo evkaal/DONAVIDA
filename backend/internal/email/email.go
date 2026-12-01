@@ -135,6 +135,41 @@ func SendBienvenida(to, nombreUsuario, mensajeAdmin string) error {
 	return Send(to, subject, htmlBody, textBody)
 }
 
+// SendBienvenidaMovil envía el correo de bienvenida al donante que se
+// registró SOLO en la app móvil (POST /api/auth/register). A diferencia
+// de SendBienvenida (usuarios web creados por un admin), aquí NADIE le
+// asignó la contraseña: el donante la eligió al registrarse, así que el
+// texto no menciona ningún administrador. NUNCA se incluye la contraseña.
+func SendBienvenidaMovil(to, nombreUsuario, tipoSangre string) error {
+	subject := "¡Bienvenido a DONAVIDA!"
+
+	nombre := html.EscapeString(strings.TrimSpace(nombreUsuario))
+	if nombre == "" {
+		nombre = html.EscapeString(to)
+	}
+	sangre := strings.TrimSpace(tipoSangre)
+	tipoTxt := ""
+	if sangre != "" {
+		tipoTxt = " (tipo " + html.EscapeString(sangre) + ")"
+	}
+
+	htmlBody := `<div style="font-family: Arial, sans-serif; color: #1e293b; max-width: 560px;">
+  <h2 style="color: #9e1329;">¡Bienvenido a DONAVIDA!</h2>
+  <p>Hola <strong>` + nombre + `</strong>,</p>
+  <p>Te registraste en la app DONAVIDA como donante de sangre` + tipoTxt + `. Ya puedes entrar a la app con tu correo y la contraseña que elegiste.</p>
+  <p>Entra a la app o al sistema aquí: <a href="https://donavida.casa">https://donavida.casa</a></p>
+  <p style="color: #64748b; font-size: 0.85rem;">Este es un correo automático, por favor no respondas a este mensaje.</p>
+</div>`
+
+	textBody := "¡Bienvenido a DONAVIDA!\n\n" +
+		"Hola " + strings.TrimSpace(nombreUsuario) + ",\n\n" +
+		"Te registraste en la app DONAVIDA como donante de sangre" + tipoTxt + ". Ya puedes entrar a la app con tu correo y la contraseña que elegiste.\n\n" +
+		"Entra a la app o al sistema aquí: https://donavida.casa\n\n" +
+		"Este es un correo automático, por favor no respondas a este mensaje.\n"
+
+	return Send(to, subject, htmlBody, textBody)
+}
+
 // SendPrueba envía un correo corto para comprobar que Resend está
 // configurado (lo usa POST /api/admin/test-email).
 func SendPrueba(to string) error {

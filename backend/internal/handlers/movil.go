@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"donavida-backend/internal/database"
 	"donavida-backend/internal/email"
+	"donavida-backend/internal/sms"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -251,8 +252,10 @@ func sesionMovilExige(w http.ResponseWriter, r *http.Request) (sesionUsuario, bo
 // Inserta en `usuarios_moviles` con rol 'usuario_movil' (resuelto por
 // nombre). Devuelve el perfil + token JWT (la app guarda la sesión
 // y entra directo al menú). Misma política de contraseña que el registro
-// web (mínimo 8, mayúscula, minúscula, número) y mismo correo de
-// bienvenida (fire-and-forget, nunca incluye la contraseña).
+// web (mínimo 8, mayúscula, minúscula, número) y correo de
+// bienvenida propio para móvil (fire-and-forget, nunca incluye la
+// contraseña). Si dejó su teléfono, también se le manda un SMS de
+// bienvenida con Vonage (best-effort).
 // El correo se rechaza si ya existe en `usuarios_moviles` O en `usuarios`
 // (las dos tablas comparten el espacio de correos: el login busca
 // primero en la web).
@@ -384,12 +387,26 @@ func RegisterUsuarioMovil(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Correo de bienvenida (mismo que el registro web, en goroutine).
+	// Correo de bienvenida para donante móvil (en goroutine): texto
+	// propio, sin mencionar ningún administrador (el donante se
+	// registró solo y eligió su contraseña).
 	go func() {
-		if err := email.SendBienvenida(correo, input.Nombre, ""); err != nil {
+		if err := email.SendBienvenidaMovil(correo, input.Nombre, tipoSangre); err != nil {
 			log.Printf("No se pudo enviar el correo de bienvenida a %s: %v", correo, err)
 		}
 	}()
+
+	// SMS de bienvenida con Vonage (en goroutine, best-effort): solo
+	// si el donante dejó su teléfono. La app aún no lo pide en
+	// "Crear cuenta", así que por ahora casi nunca se dispara.
+	if tel := strings.TrimSpace(input.Telefono); tel != "" {
+		go func() {
+			texto := "¡Bienvenido a DONAVIDA, " + strings.TrimSpace(input.Nombre) + "! Tu cuenta de donante fue creada. Ya puedes entrar a la app con tu correo y contraseña."
+			if err := sms.Send(tel, texto); err != nil {
+				log.Printf("No se pudo enviar el SMS de bienvenida a %s: %v", tel, err)
+			}
+		}()
+	}
 
 	// Aviso de stock bajo (corrección 5): si su tipo de sangre está en
 	// mínimos, el donante nuevo recibe la solicitud de una vez.
@@ -865,8 +882,9 @@ func notificarDonacionRegistradaMovil(usuarioMovilID, institucionID int, institu
 // ---------------------------------------------------------------------------
 // GET /api/donantes/aptitud — estado de aptitud del usuario móvil (modelo
 // DonorEligibilityModel de la app): si ya puede volver a donar o cuántos
-// días le faltan, según su última donación y la regla provisional de
-// intervalosAptitudDias.
+// días le faltan. La próxima fecha es la MÁXIMA sobre TODAS sus donaciones
+// (fecha_i + intervalo_i según intervalosAptitudDias): la donación más
+// restrictiva es la que manda, no solo la última.
 // ---------------------------------------------------------------------------
 
 func GetAptitudMovil(w http.ResponseWriter, r *http.Request) {
@@ -900,30 +918,58 @@ func GetAptitudMovil(w http.ResponseWriter, r *http.Request) {
 		ProximaFecha:  nil,
 		DiasRestantes: 0,
 	}
-	var ultimaFecha time.Time
-	var componente string
-	err := database.DB.QueryRow(`
+	// Se traen TODAS las donaciones: la restricción que manda es la
+	// próxima fecha MÁXIMA (fecha_i + intervalo_i), no solo la de la
+	// última donación. Ej.: sangre total el 29 nov (120 días) manda
+	// sobre plaquetas el 30 nov (15 días).
+	rows, err := database.DB.Query(`
 		SELECT d.fecha, th.componente
 		FROM donaciones d
 		JOIN tipos_hemocomponente th ON th.id = d.tipo_hemocomponente_id
 		WHERE d.usuario_movil_id = $1
-		ORDER BY d.fecha DESC, d.id DESC LIMIT 1`, sesion.ID).Scan(&ultimaFecha, &componente)
+		ORDER BY d.fecha DESC, d.id DESC`, sesion.ID)
 	if err != nil {
 		writeJSON(w, http.StatusOK, sinDonaciones)
 		return
 	}
+	defer rows.Close()
 
-	intervalo, ok := intervalosAptitudDias[componente]
-	if !ok {
-		intervalo = 120
+	var ultima time.Time // fecha de la donación que da la próxima máxima
+	var intervalo int    // intervalo de esa donación
+	var proxima time.Time
+	hayDonaciones := false
+	for rows.Next() {
+		var fecha time.Time
+		var componente string
+		if err := rows.Scan(&fecha, &componente); err != nil {
+			continue
+		}
+		intervalo_i, ok := intervalosAptitudDias[componente]
+		if !ok {
+			intervalo_i = 120
+		}
+		proxima_i := fechaSolo(fecha).AddDate(0, 0, intervalo_i)
+		if !hayDonaciones || proxima_i.After(proxima) {
+			hayDonaciones = true
+			proxima = proxima_i
+			ultima = fechaSolo(fecha)
+			intervalo = intervalo_i
+		}
 	}
+	if err := rows.Err(); err != nil {
+		writeJSON(w, http.StatusOK, sinDonaciones)
+		return
+	}
+	if !hayDonaciones {
+		writeJSON(w, http.StatusOK, sinDonaciones)
+		return
+	}
+
 	hoy := fechaSolo(time.Now())
-	ultima := fechaSolo(ultimaFecha)
 	diasPasados := int(hoy.Sub(ultima).Hours() / 24)
 	if diasPasados < 0 {
 		diasPasados = 0
 	}
-	proxima := ultima.AddDate(0, 0, intervalo)
 	proximaStr := proxima.Format("2006-01-02")
 
 	if diasPasados >= intervalo {
