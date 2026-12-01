@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"donavida-backend/internal/database"
 	"donavida-backend/internal/email"
+	"donavida-backend/internal/sms"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -251,8 +252,10 @@ func sesionMovilExige(w http.ResponseWriter, r *http.Request) (sesionUsuario, bo
 // Inserta en `usuarios_moviles` con rol 'usuario_movil' (resuelto por
 // nombre). Devuelve el perfil + token JWT (la app guarda la sesión
 // y entra directo al menú). Misma política de contraseña que el registro
-// web (mínimo 8, mayúscula, minúscula, número) y mismo correo de
-// bienvenida (fire-and-forget, nunca incluye la contraseña).
+// web (mínimo 8, mayúscula, minúscula, número) y correo de
+// bienvenida propio para móvil (fire-and-forget, nunca incluye la
+// contraseña). Si dejó su teléfono, también se le manda un SMS de
+// bienvenida con Vonage (best-effort).
 // El correo se rechaza si ya existe en `usuarios_moviles` O en `usuarios`
 // (las dos tablas comparten el espacio de correos: el login busca
 // primero en la web).
@@ -384,12 +387,26 @@ func RegisterUsuarioMovil(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Correo de bienvenida (mismo que el registro web, en goroutine).
+	// Correo de bienvenida para donante móvil (en goroutine): texto
+	// propio, sin mencionar ningún administrador (el donante se
+	// registró solo y eligió su contraseña).
 	go func() {
-		if err := email.SendBienvenida(correo, input.Nombre, ""); err != nil {
+		if err := email.SendBienvenidaMovil(correo, input.Nombre, tipoSangre); err != nil {
 			log.Printf("No se pudo enviar el correo de bienvenida a %s: %v", correo, err)
 		}
 	}()
+
+	// SMS de bienvenida con Vonage (en goroutine, best-effort): solo
+	// si el donante dejó su teléfono. La app aún no lo pide en
+	// "Crear cuenta", así que por ahora casi nunca se dispara.
+	if tel := strings.TrimSpace(input.Telefono); tel != "" {
+		go func() {
+			texto := "¡Bienvenido a DONAVIDA, " + strings.TrimSpace(input.Nombre) + "! Tu cuenta de donante fue creada. Ya puedes entrar a la app con tu correo y contraseña."
+			if err := sms.Send(tel, texto); err != nil {
+				log.Printf("No se pudo enviar el SMS de bienvenida a %s: %v", tel, err)
+			}
+		}()
+	}
 
 	// Aviso de stock bajo (corrección 5): si su tipo de sangre está en
 	// mínimos, el donante nuevo recibe la solicitud de una vez.
