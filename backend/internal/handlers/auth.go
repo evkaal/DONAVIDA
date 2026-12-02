@@ -663,8 +663,9 @@ func RegistrarUnidad(w http.ResponseWriter, r *http.Request) {
 	// Validación de fechas (punto 3a del QA): antes las fechas iban
 	// directo al INSERT sin validar, y la BD tiene unidades con
 	// extracción futura y caducidad anterior a la extracción (UN-20356,
-	// UN-20355). Reglas: la extracción no puede ser futura, la
-	// caducidad debe ser posterior a la extracción y no puede estar ya
+	// UN-20355). Reglas: la extracción debe ser HOY (ni futura ni
+	// anterior: una unidad extraída en días pasados ya no se registra),
+	// la caducidad debe ser posterior a la extracción y no puede estar ya
 	// vencida al registrar (caducar hoy sí se permite).
 	fechaExtraccion, err := time.Parse("2006-01-02", strings.TrimSpace(input.FechaExtraccion))
 	if err != nil {
@@ -676,9 +677,19 @@ func RegistrarUnidad(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "La fecha de caducidad no es válida (usa el formato AAAA-MM-DD).", http.StatusBadRequest)
 		return
 	}
-	hoy := time.Now().Truncate(24 * time.Hour)
+	// "Hoy" en hora de México (America/Mexico_City), NO en la hora del
+	// servidor: la VPS está en UTC y allí ya es mañana desde las 18:00
+	// de México, así que una extracción de hoy en México se rechazaba
+	// como "anterior a hoy". Se fija a medianoche UTC para que coincida
+	// con el parseo de las fechas (YYYY-MM-DD = medianoche UTC).
+	ahoraMexico := time.Now().In(zonaMexico())
+	hoy := time.Date(ahoraMexico.Year(), ahoraMexico.Month(), ahoraMexico.Day(), 0, 0, 0, 0, time.UTC)
 	if fechaExtraccion.After(hoy) {
 		http.Error(w, "La fecha de extracción no puede ser futura.", http.StatusBadRequest)
+		return
+	}
+	if fechaExtraccion.Before(hoy) {
+		http.Error(w, "La fecha de extracción no puede ser anterior a hoy.", http.StatusBadRequest)
 		return
 	}
 	if !fechaCaducidad.After(fechaExtraccion) {
@@ -880,7 +891,7 @@ func RegistrarSalida(w http.ResponseWriter, r *http.Request) {
 	// Aviso a donantes (corrección 5): si con esta salida el stock de
 	// ese tipo acaba de entrar en mínimos, se avisa a los donantes de
 	// ese tipo que nunca han donado.
-	go revisarStockBajoTrasSalida(unidadTipoSangreID)
+	go revisarStockBajoTrasSalida(unidadTipoSangreID, unidadInstID)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"mensaje": "Salida registrada con éxito",
 		"id":      unidadID,

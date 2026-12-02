@@ -67,12 +67,15 @@ const sumarDiasISO = (iso, dias) => {
 // backend (RegistrarUnidad). Las fechas son YYYY-MM-DD, así que la
 // comparación de texto es la comparación cronológica. Antes el modal no
 // validaba nada y el backend tampoco, y la BD tiene unidades con
-// extracción futura y caducidad anterior a la extracción.
+// extracción futura y caducidad anterior a la extracción. La extracción
+// debe ser HOY: ni futura ni anterior (una unidad extraída en días
+// pasados ya no se registra).
 const validarFechasUnidad = (extraccion, caducidad) => {
   const hoy = hoyISO();
   if (!extraccion) return 'La fecha de extracción es obligatoria.';
   if (!caducidad) return 'La fecha de caducidad es obligatoria.';
   if (extraccion > hoy) return 'La fecha de extracción no puede ser futura.';
+  if (extraccion < hoy) return 'La fecha de extracción no puede ser anterior a hoy.';
   if (caducidad <= extraccion) return 'La fecha de caducidad debe ser posterior a la fecha de extracción.';
   if (caducidad < hoy) return 'La fecha de caducidad ya está vencida.';
   return '';
@@ -162,15 +165,31 @@ export default function ModalRegistroUnidad({ isOpen, onClose, onSaveSuccess, us
     setVigenciaDias(config.vigenciaDias);
     setVolumen(config.volumenDefault);
 
-    // Recalcular fecha de caducidad si hay fecha de extracción válida
+    // Recalcular fecha de caducidad si hay fecha de extracción válida.
+    // Se usa sumarDiasISO (medianoche LOCAL): antes se hacía con
+    // new Date(fechaExtraccion) y un texto YYYY-MM-DD se interpreta
+    // como UTC, así que en México la fecha caía un día atrás y la
+    // caducidad salía un día antes de lo que tocaba (p. ej. extraer el
+    // 01/12 con 5 días daba 05/12 en vez de 06/12).
     if (fechaExtraccion) {
-      const fecha = new Date(fechaExtraccion);
-      if (!isNaN(fecha.getTime())) {
-        fecha.setDate(fecha.getDate() + config.vigenciaDias);
-        const yyyy = fecha.getFullYear();
-        const mm = String(fecha.getMonth() + 1).padStart(2, '0');
-        const dd = String(fecha.getDate()).padStart(2, '0');
-        setFechaCaducidad(`${yyyy}-${mm}-${dd}`);
+      const d = new Date(`${fechaExtraccion}T00:00:00`);
+      if (!isNaN(d.getTime())) {
+        setFechaCaducidad(sumarDiasISO(fechaExtraccion, config.vigenciaDias));
+      }
+    }
+  };
+
+  // Al cambiar la fecha de extracción se recalcula la caducidad con la
+  // vigencia actual. Antes el campo de extracción no recalculaba nada y
+  // la caducidad quedaba con la fecha vieja (p. ej. extraer el 29/11
+  // seguía mostrando la caducidad calculada para el 01/12).
+  const handleCambioExtraccion = (nuevaFecha) => {
+    setFechaExtraccion(nuevaFecha);
+    setErrorFechas('');
+    if (nuevaFecha) {
+      const d = new Date(`${nuevaFecha}T00:00:00`);
+      if (!isNaN(d.getTime())) {
+        setFechaCaducidad(sumarDiasISO(nuevaFecha, vigenciaDias));
       }
     }
   };
@@ -424,7 +443,7 @@ export default function ModalRegistroUnidad({ isOpen, onClose, onSaveSuccess, us
                     type="date"
                     className="mreg-u-input"
                     value={fechaExtraccion}
-                    onChange={(e) => { setFechaExtraccion(e.target.value); setErrorFechas(''); }}
+                    onChange={(e) => handleCambioExtraccion(e.target.value)}
                     required
                   />
                 </div>

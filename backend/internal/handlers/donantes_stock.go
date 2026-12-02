@@ -17,10 +17,17 @@ import (
 // móviles de ese tipo reciben una solicitud ("Se necesita sangre") en la
 // app. Reglas:
 //
-//   - Disparador: el total de unidades disponibles de ese tipo de sangre
-//     en toda la red (todas las instituciones, todos los hemocomponentes)
-//     está en mínimos: 5 o menos (el mínimo por defecto del sistema).
-//     El stock 0 entra aquí: es el caso más urgente, no se salta.
+//   - Disparador: un tipo de sangre está en mínimos cuando se cumple
+//     ALGUNA de estas dos condiciones:
+//     (1) el total de unidades disponibles de ese tipo en toda la red
+//     (todas las instituciones, todos los hemocomponentes) es 5 o
+//     menos (el mínimo por defecto del sistema). El stock 0 entra
+//     aquí: es el caso más urgente, no se salta.
+//     (2) ALGUNA institución no tiene ninguna unidad disponible de ese
+//     tipo (0 unidades). El total de la red puede estar sano y aun así
+//     haber instituciones vacías; en ese caso también se avisa, y el
+//     mensaje nombra a la institución que más lo necesita para que el
+//     donante sepa a dónde ir.
 //   - Destinatarios: solo donantes móviles (usuarios_moviles) con ese
 //     tipo de sangre que NUNCA han donado (sin filas en donaciones).
 //     Un donante que ya donó está en su periodo de espera (regla de
@@ -63,6 +70,64 @@ func stockDisponibleTotalPorTipoSangre(tipoSangreID int) int {
 		return -1
 	}
 	return total
+}
+
+// stockDisponibleInstitucionPorTipo cuenta las unidades disponibles de
+// un tipo de sangre en UNA institución.
+func stockDisponibleInstitucionPorTipo(institucionID int, tipoSangreID int) int {
+	var total int
+	err := database.DB.QueryRow(`
+		SELECT COUNT(h.id) FROM hemocomponentes h
+		JOIN estados_hemocomponente e ON h.estado_id = e.id
+		WHERE e.nombre ILIKE 'disponible' AND h.institucion_id = $1 AND h.tipo_sangre_id = $2`,
+		institucionID, tipoSangreID).Scan(&total)
+	if err != nil {
+		log.Printf("Aviso stock bajo: no se pudo contar el stock del tipo %d en la institución %d: %v", tipoSangreID, institucionID, err)
+		return -1
+	}
+	return total
+}
+
+// institucionesEnMinimosPorTipo cuenta cuántas instituciones tienen su
+// stock de ese tipo de sangre en mínimos (5 o menos unidades
+// disponibles, incluido 0). Sirve para detectar el caso que el total
+// de la red no ve: la red puede tener 90 unidades de un tipo y aun así
+// haber instituciones en mínimos de ese tipo.
+func institucionesEnMinimosPorTipo(tipoSangreID int) int {
+	var n int
+	err := database.DB.QueryRow(`
+		SELECT COUNT(*) FROM (
+			SELECT i.id FROM instituciones i
+			WHERE (
+				SELECT COUNT(*) FROM hemocomponentes h
+				JOIN estados_hemocomponente e ON h.estado_id = e.id
+				WHERE h.institucion_id = i.id AND h.tipo_sangre_id = $1
+				AND e.nombre ILIKE 'disponible'
+			) <= $2
+		) s`, tipoSangreID, umbralStockBajoDonante).Scan(&n)
+	if err != nil {
+		log.Printf("Aviso stock bajo: no se pudo contar instituciones en mínimos del tipo %d: %v", tipoSangreID, err)
+		return 0
+	}
+	return n
+}
+
+// tipoEnMinimosParaAviso dice si un tipo de sangre está en mínimos para
+// avisar a los donantes. Es verdad cuando se cumple ALGUNA de estas dos:
+// (1) el total de la red es 5 o menos, o (2) alguna institución tiene
+// su stock de ese tipo en mínimos (5 o menos, incluido 0). Devuelve el
+// total de la red, si está en mínimos y cuántas instituciones están en
+// mínimos de ese tipo.
+func tipoEnMinimosParaAviso(tipoSangreID int) (total int, enMinimos bool, sinStock int) {
+	total = stockDisponibleTotalPorTipoSangre(tipoSangreID)
+	if total < 0 {
+		total = 0
+	}
+	sinStock = institucionesEnMinimosPorTipo(tipoSangreID)
+	if total <= umbralStockBajoDonante || sinStock > 0 {
+		return total, true, sinStock
+	}
+	return total, false, sinStock
 }
 
 // tipoSangreNombrePorID devuelve el nombre ("A+", "O-", ...) de un tipo
@@ -111,6 +176,24 @@ func donanteYaAvisadoStockBajo(usuarioMovilID int) bool {
 	return n > 0
 }
 
+// donanteYaAvisadoStockBajoInstitucion dice si el donante ya tiene un
+// aviso de "solicitud_sangre" sin leer para ESA institución (para no
+// avisarle dos veces de la misma institución, pero sí de otra distinta).
+func donanteYaAvisadoStockBajoInstitucion(usuarioMovilID int, institucionID int) bool {
+	var n int
+	err := database.DB.QueryRow(`
+		SELECT COUNT(*) FROM notificaciones n
+		JOIN alertas a ON n.alerta_id = a.id
+		JOIN tipos_alerta ta ON a.tipo_alerta_id = ta.id
+		WHERE n.usuario_movil_id = $1 AND ta.nombre = 'solicitud_sangre' AND n.leida = false
+		AND a.institucion_id = $2`,
+		usuarioMovilID, institucionID).Scan(&n)
+	if err != nil {
+		return false
+	}
+	return n > 0
+}
+
 // donanteHaDonado dice si el donante móvil ya tiene al menos una donación
 // registrada.
 func donanteHaDonado(usuarioMovilID int) bool {
@@ -124,10 +207,102 @@ func donanteHaDonado(usuarioMovilID int) bool {
 	return n > 0
 }
 
-// institucionConMenosStock devuelve la institución con menos unidades
-// disponibles de ese tipo de sangre (la que más lo necesita). La alerta
-// se atribuye a ella; el donante solo ve el mensaje con su tipo de sangre.
-func institucionConMenosStock(tipoSangreID int) (int, bool) {
+// institucionesEnMinimosDetalle devuelve TODAS las instituciones que
+// tienen su stock de ese tipo de sangre en mínimos (5 o menos unidades
+// disponibles, incluido 0), con su id, nombre y cuántas tienen. Cada
+// una genera su propio aviso, para que el donante reciba una
+// notificación por institución y pueda elegir a cuál ir.
+func institucionesEnMinimosDetalle(tipoSangreID int) []struct {
+	ID       int
+	Nombre   string
+	Cantidad int
+} {
+	rows, err := database.DB.Query(`
+		SELECT i.id, i.nombre, (
+			SELECT COUNT(*) FROM hemocomponentes h
+			JOIN estados_hemocomponente e ON h.estado_id = e.id
+			WHERE h.institucion_id = i.id AND h.tipo_sangre_id = $1
+			AND e.nombre ILIKE 'disponible'
+		) AS cant FROM instituciones i
+		WHERE (
+			SELECT COUNT(*) FROM hemocomponentes h
+			JOIN estados_hemocomponente e ON h.estado_id = e.id
+			WHERE h.institucion_id = i.id AND h.tipo_sangre_id = $1
+			AND e.nombre ILIKE 'disponible'
+		) <= $2
+		ORDER BY cant ASC, i.nombre ASC`, tipoSangreID, umbralStockBajoDonante)
+	if err != nil {
+		log.Printf("Aviso stock bajo: no se pudo listar instituciones en mínimos del tipo %d: %v", tipoSangreID, err)
+		return nil
+	}
+	defer rows.Close()
+	var lista []struct {
+		ID       int
+		Nombre   string
+		Cantidad int
+	}
+	for rows.Next() {
+		var inst struct {
+			ID       int
+			Nombre   string
+			Cantidad int
+		}
+		if err := rows.Scan(&inst.ID, &inst.Nombre, &inst.Cantidad); err != nil {
+			continue
+		}
+		lista = append(lista, inst)
+	}
+	return lista
+}
+
+// crearAvisoStockBajoMovil crea las alertas + notificaciones "Se necesita
+// sangre tipo X" para un donante móvil. Devuelve cuántas creó.
+// Una notificación POR CADA institución que tiene su stock de ese tipo
+// en mínimos (5 o menos, incluido 0); cada una nombra a su institución
+// y dice si no tiene ninguna o si tiene pocas, para que el donante
+// elija a cuál ir. Si ninguna institución está en mínimos pero el total
+// de la red sí, crea UNA genérica. No repite un aviso sin leer de la
+// misma institución.
+func crearAvisoStockBajoMovil(usuarioMovilID int, tipoSangreNombre string, tipoSangreID int) int {
+	tipoID, err := findOrCreateTipoAlerta("solicitud_sangre", "Se necesita sangre de ese tipo: stock en mínimos")
+	if err != nil {
+		log.Printf("Aviso stock bajo: no se pudo resolver el tipo de alerta: %v", err)
+		return 0
+	}
+	enMinimos := institucionesEnMinimosDetalle(tipoSangreID)
+	creados := 0
+	if len(enMinimos) == 0 {
+		// Ninguna institución en mínimos, pero el total de la red
+		// sí: un aviso genérico (y solo uno, si no tiene ya uno sin
+		// leer), atribuido a la institución con menos stock de ese
+		// tipo (alertas.institucion_id es NOT NULL con FK, no admite 0).
+		if donanteYaAvisadoStockBajo(usuarioMovilID) {
+			return 0
+		}
+		instID := institucionConMenosStockID(tipoSangreID)
+		if instID == 0 {
+			return 0
+		}
+		if crearUnAvisoStockBajo(usuarioMovilID, tipoID, tipoSangreNombre, instID, "", -1) {
+			creados = 1
+		}
+		return creados
+	}
+	for _, inst := range enMinimos {
+		if donanteYaAvisadoStockBajoInstitucion(usuarioMovilID, inst.ID) {
+			continue
+		}
+		if crearUnAvisoStockBajo(usuarioMovilID, tipoID, tipoSangreNombre, inst.ID, inst.Nombre, inst.Cantidad) {
+			creados++
+		}
+	}
+	return creados
+}
+
+// institucionConMenosStockID devuelve la institución con menos unidades
+// disponibles de ese tipo de sangre (la que más lo necesita). Se usa
+// para atribuir el aviso genérico cuando ninguna institución está en 0.
+func institucionConMenosStockID(tipoSangreID int) int {
 	var id sql.NullInt64
 	err := database.DB.QueryRow(`
 		SELECT i.id FROM instituciones i
@@ -139,29 +314,31 @@ func institucionConMenosStock(tipoSangreID int) (int, bool) {
 		) ASC, i.id ASC
 		LIMIT 1`, tipoSangreID).Scan(&id)
 	if err != nil || !id.Valid {
-		return 0, false
+		return 0
 	}
-	return int(id.Int64), true
+	return int(id.Int64)
 }
 
-// crearAvisoStockBajoMovil crea la alerta + notificación "Se necesita
-// sangre tipo X" para un donante móvil. Devuelve true si se creó.
-func crearAvisoStockBajoMovil(usuarioMovilID int, tipoSangreNombre string, tipoSangreID int) bool {
-	instID, ok := institucionConMenosStock(tipoSangreID)
-	if !ok {
-		log.Printf("Aviso stock bajo: no hay institución para atribuir el aviso del tipo %s", tipoSangreNombre)
-		return false
+// crearUnAvisoStockBajo crea UNA alerta + notificación "Se necesita
+// sangre" para un donante. Si institucionNombre no es vacío el mensaje
+// nombra a esa institución: si cantidad es 0 dice que no tiene ninguna;
+// si tiene pocas (pero más de 0) dice cuántas le quedan. Si el nombre
+// es vacío, el mensaje es genérico (stock en mínimos). institucionID
+// siempre es una institución real (alertas.institucion_id es NOT NULL
+// con FK). cantidad -1 = genérico, sin contar.
+func crearUnAvisoStockBajo(usuarioMovilID int, tipoAlertaID int, tipoSangreNombre string, institucionID int, institucionNombre string, cantidad int) bool {
+	var mensaje string
+	if institucionNombre != "" && cantidad == 0 {
+		mensaje = fmt.Sprintf("Se necesita sangre tipo %s. %s no tiene unidades de tu tipo de sangre. ¡Dona y ayuda a salvar vidas!", tipoSangreNombre, institucionNombre)
+	} else if institucionNombre != "" {
+		mensaje = fmt.Sprintf("Se necesita sangre tipo %s. %s tiene pocas unidades de tu tipo de sangre (solo %d). ¡Dona y ayuda a salvar vidas!", tipoSangreNombre, institucionNombre, cantidad)
+	} else {
+		mensaje = fmt.Sprintf("Se necesita sangre tipo %s. El stock de tu tipo de sangre está en mínimos. ¡Dona y ayuda a salvar vidas!", tipoSangreNombre)
 	}
-	tipoID, err := findOrCreateTipoAlerta("solicitud_sangre", "Se necesita sangre de ese tipo: stock en mínimos")
-	if err != nil {
-		log.Printf("Aviso stock bajo: no se pudo resolver el tipo de alerta: %v", err)
-		return false
-	}
-	mensaje := fmt.Sprintf("Se necesita sangre tipo %s. El stock de tu tipo de sangre está en mínimos. ¡Dona y ayuda a salvar vidas!", tipoSangreNombre)
 	var alertaID int
-	err = database.DB.QueryRow(
+	err := database.DB.QueryRow(
 		`INSERT INTO alertas (tipo_alerta_id, institucion_id, mensaje) VALUES ($1, $2, $3) RETURNING id`,
-		tipoID, instID, mensaje).Scan(&alertaID)
+		tipoAlertaID, institucionID, mensaje).Scan(&alertaID)
 	if err != nil {
 		log.Printf("Aviso stock bajo: no se pudo crear la alerta: %v", err)
 		return false
@@ -188,31 +365,36 @@ func notificarDonanteNuevoSiStockBajo(usuarioMovilID int, tipoSangreNombre strin
 	if !ok {
 		return
 	}
-	total := stockDisponibleTotalPorTipoSangre(tipoID)
-	if total < 0 || total > umbralStockBajoDonante {
+	total, enMinimos, sinStock := tipoEnMinimosParaAviso(tipoID)
+	if !enMinimos {
 		return
 	}
-	if donanteYaAvisadoStockBajo(usuarioMovilID) {
-		return
-	}
-	if crearAvisoStockBajoMovil(usuarioMovilID, tipoSangreNombre, tipoID) {
-		log.Printf("Aviso stock bajo: donante nuevo %d (%s) avisado, stock total %d", usuarioMovilID, tipoSangreNombre, total)
+	if creados := crearAvisoStockBajoMovil(usuarioMovilID, tipoSangreNombre, tipoID); creados > 0 {
+		log.Printf("Aviso stock bajo: donante nuevo %d (%s) avisado con %d avisos, stock total %d, instituciones sin stock %d", usuarioMovilID, tipoSangreNombre, creados, total, sinStock)
 	}
 }
 
 // revisarStockBajoTrasSalida se llama después de registrar una salida de
 // unidad. Si con esa salida el stock de ese tipo acaba de entrar en
-// mínimos (antes estaba por encima), avisa a todos los donantes de ese
-// tipo que nunca han donado. Si ya estaba bajo, no se repite el aviso.
-func revisarStockBajoTrasSalida(tipoSangreID int) {
-	total := stockDisponibleTotalPorTipoSangre(tipoSangreID)
-	if total < 0 || total > umbralStockBajoDonante {
-		return
-	}
+// mínimos (antes estaba por encima) —ya sea el total de la red o el de
+// la institución de donde salió la unidad—, avisa a todos los donantes
+// de ese tipo que nunca han donado. Si ya estaba bajo, no se repite el
+// aviso (el anti-spam por institución lo cubre).
+func revisarStockBajoTrasSalida(tipoSangreID int, institucionID int) {
 	// La salida quitó 1 unidad: si antes había más del umbral, es que
 	// acaba de entrar en mínimos. Si antes ya estaba bajo, no es un
 	// cambio nuevo (el aviso ya se dio o lo cubre el endpoint admin).
-	if total+1 <= umbralStockBajoDonante {
+	entroRed := false
+	if total := stockDisponibleTotalPorTipoSangre(tipoSangreID); total >= 0 && total <= umbralStockBajoDonante && total+1 > umbralStockBajoDonante {
+		entroRed = true
+	}
+	entroInst := false
+	if institucionID != 0 {
+		if cant := stockDisponibleInstitucionPorTipo(institucionID, tipoSangreID); cant >= 0 && cant <= umbralStockBajoDonante && cant+1 > umbralStockBajoDonante {
+			entroInst = true
+		}
+	}
+	if !entroRed && !entroInst {
 		return
 	}
 	nombre, ok := tipoSangreNombrePorID(tipoSangreID)
@@ -220,23 +402,20 @@ func revisarStockBajoTrasSalida(tipoSangreID int) {
 		return
 	}
 	notificados := notificarDonantesTipoStockBajo(tipoSangreID, nombre)
-	log.Printf("Aviso stock bajo: tipo %s entró en mínimos (stock total %d), %d donantes avisados", nombre, total, notificados)
+	log.Printf("Aviso stock bajo: tipo %s entró en mínimos (red: %v, institución %d: %v), %d donantes avisados", nombre, entroRed, institucionID, entroInst, notificados)
 }
 
 // notificarDonantesTipoStockBajo avisa a todos los donantes móviles activos
-// de ese tipo de sangre que nunca han donado y no tienen ya un aviso sin
-// leer. Devuelve cuántos avisos creó.
+// de ese tipo de sangre que nunca han donado. Cada donante recibe UNA
+// notificación por cada institución en mínimos de su tipo (5 o menos,
+// incluido 0), con el anti-spam por institución dentro de
+// crearAvisoStockBajoMovil, que no repite un aviso sin leer de la misma
+// institución. Devuelve cuántos donantes recibieron al menos un aviso nuevo.
 func notificarDonantesTipoStockBajo(tipoSangreID int, tipoSangreNombre string) int {
 	rows, err := database.DB.Query(`
 		SELECT um.id FROM usuarios_moviles um
 		WHERE um.tipo_sangre = $1 AND um.estado = true
-		AND NOT EXISTS (SELECT 1 FROM donaciones d WHERE d.usuario_movil_id = um.id)
-		AND NOT EXISTS (
-			SELECT 1 FROM notificaciones n
-			JOIN alertas a ON n.alerta_id = a.id
-			JOIN tipos_alerta ta ON a.tipo_alerta_id = ta.id
-			WHERE n.usuario_movil_id = um.id AND ta.nombre = 'solicitud_sangre' AND n.leida = false
-		)`,
+		AND NOT EXISTS (SELECT 1 FROM donaciones d WHERE d.usuario_movil_id = um.id)`,
 		tipoSangreNombre)
 	if err != nil {
 		log.Printf("Aviso stock bajo: no se pudo listar donantes del tipo %s: %v", tipoSangreNombre, err)
@@ -249,7 +428,7 @@ func notificarDonantesTipoStockBajo(tipoSangreID int, tipoSangreNombre string) i
 		if err := rows.Scan(&donanteID); err != nil {
 			continue
 		}
-		if crearAvisoStockBajoMovil(donanteID, tipoSangreNombre, tipoSangreID) {
+		if crearAvisoStockBajoMovil(donanteID, tipoSangreNombre, tipoSangreID) > 0 {
 			n++
 		}
 	}
@@ -281,6 +460,7 @@ func NotificarStockBajoAdmin(w http.ResponseWriter, r *http.Request) {
 		TipoSangre string `json:"tipo_sangre"`
 		Stock      int    `json:"stock"`
 		EnMinimos  bool   `json:"en_minimos"`
+		InstitucionesSinStock int `json:"instituciones_sin_stock"`
 		Notificados int   `json:"notificados"`
 	}
 	resultados := []resultado{}
@@ -291,11 +471,8 @@ func NotificarStockBajoAdmin(w http.ResponseWriter, r *http.Request) {
 		if err := rows.Scan(&id, &nombre); err != nil {
 			continue
 		}
-		total := stockDisponibleTotalPorTipoSangre(id)
-		if total < 0 {
-			total = 0
-		}
-		res := resultado{TipoSangre: nombre, Stock: total, EnMinimos: total <= umbralStockBajoDonante}
+		total, enMinimos, sinStock := tipoEnMinimosParaAviso(id)
+		res := resultado{TipoSangre: nombre, Stock: total, EnMinimos: enMinimos, InstitucionesSinStock: sinStock}
 		if res.EnMinimos {
 			res.Notificados = notificarDonantesTipoStockBajo(id, nombre)
 			totalNotificados += res.Notificados

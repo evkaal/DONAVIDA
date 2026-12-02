@@ -8,6 +8,52 @@ import { Sidebar, Navbar } from '../../components/layout';
 import { getUnidades, registrarSalida } from '../../services/unidadesService';
 import { obtenerHemocomponentes, obtenerTiposSangre, normalizarHemocomponente } from '../../services/catalogosService';
 
+// "Por caducar" es una condición CALCULADA, no un estado guardado en la
+// BD: ningún código pone jamás "Por caducar" en estados_hemocomponente
+// (las unidades nacen "Disponible" y solo cambian a Entregada/Caducada
+// con la salida). Por eso el filtro de Estado nunca encontraba nada al
+// elegir "Por caducar", aunque hubiera unidades por vencer en 1 o 3
+// días. Se usa la misma definición que el backend (diasCaducidadStock
+// = 7 en solicitudes.go / GetStock): Disponible y caducidad entre hoy
+// y hoy + 7 días.
+const DIAS_POR_CADUCAR = 7;
+
+// Fecha de hoy en formato YYYY-MM-DD.
+const hoyISO = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+const sumarDiasISO = (iso, dias) => {
+  const d = new Date(`${iso}T00:00:00`);
+  d.setDate(d.getDate() + dias);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+// Normaliza una fecha a YYYY-MM-DD. La API la manda así; se acepta
+// también DD/MM/YYYY por si la vista la muestra en ese formato.
+const parsearFecha = (s) => {
+  if (!s) return null;
+  const t = String(s).trim();
+  let m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  m = t.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+  return null;
+};
+
+// ¿La unidad está por caducar? Disponible y vence hoy o en los próximos
+// 7 días. Una unidad ya vencida no es "por caducar" (su estado real es
+// Caducada al darle salida, o sigue Disponible vencida si nadie la
+// mueve: el filtro de Caducada es el que la busca por estado guardado).
+const esPorCaducar = (u) => {
+  if (String(u.estado || '').toLowerCase() !== 'disponible') return false;
+  const cad = parsearFecha(u.caducidad);
+  if (!cad) return false;
+  const hoy = hoyISO();
+  return cad >= hoy && cad <= sumarDiasISO(hoy, DIAS_POR_CADUCAR);
+};
+
 export default function RegistroUnidades({ usuario, onCambiarModulo, onLogout }) {
   const [isModalOpen, setIsModalOpen] = useState(false);
 
@@ -109,7 +155,11 @@ export default function RegistroUnidades({ usuario, onCambiarModulo, onLogout })
     
     const coincideTipo = filtroTipo === 'todos' || u.tipo === filtroTipo;
     const coincideHemo = filtroHemo === 'todos' || u.hemocomponente === filtroHemo;
-    const coincideEstado = filtroEstado === 'todos' || (u.estado && u.estado.toLowerCase() === filtroEstado.toLowerCase());
+    // "Por caducar" no es un estado guardado en la BD: se calcula
+    // (Disponible y caducidad en los próximos 7 días). Los demás estados
+    // se comparan con el estado guardado, como antes.
+    const coincideEstado = filtroEstado === 'todos'
+      || (filtroEstado === 'por caducar' ? esPorCaducar(u) : (u.estado && u.estado.toLowerCase() === filtroEstado.toLowerCase()));
     
     return coincideFolio && coincideTipo && coincideHemo && coincideEstado;
   });
@@ -234,9 +284,16 @@ export default function RegistroUnidades({ usuario, onCambiarModulo, onLogout })
                         <td className="cell-date">{u.fechaExtraccion}</td>
                         <td className="cell-date">{u.caducidad}</td>
                         <td>
-                          <span className={`status-badge status-${u.estado?.toLowerCase().replace(/\s+/g, '-')}`}>
+                          {/* La etiqueta es la calculada: una unidad
+                              Disponible que vence en los próximos 7 días
+                              se muestra como "Por caducar" (la clase CSS
+                              ya existía), para que la columna coincida con
+                              lo que encuentra el filtro. El estado
+                              guardado sigue siendo Disponible, así que el
+                              botón Salida sigue apareciendo. */}
+                          <span className={`status-badge status-${(esPorCaducar(u) ? 'por caducar' : u.estado)?.toLowerCase().replace(/\s+/g, '-')}`}>
                             <span className="status-dot"></span>
-                            {u.estado}
+                            {esPorCaducar(u) ? 'Por caducar' : u.estado}
                           </span>
                         </td>
                         <td className="cell-actions">

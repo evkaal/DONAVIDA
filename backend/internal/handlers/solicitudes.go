@@ -1222,9 +1222,9 @@ func ResponderSolicitud(w http.ResponseWriter, r *http.Request) {
 		// (b) Nivel crítico: atender no debe dejar el stock propio en
 		// nivel crítico (crítico = disponible <= mínimo, así que tras
 		// atender debe quedar disponible > mínimo).
-		// Aceptar NO mueve ni descuenta unidades: solo son las
-		// condiciones para poder aceptar; el descuento/asignación de
-		// unidades sigue siendo un flujo aparte.
+		// Al aceptar, las unidades se TRANSFIEREN a la institución
+		// solicitante como 'Disponible': el stock de quien acepta baja
+		// y el de quien solicitó sube (como si ya las hubiera recibido).
 		for _, d := range detalles {
 			hemoMsg := nombreHemoParaMensaje(d.hemo)
 			disp := contarDisponibles(instID, d.tipoID, d.hemoID)
@@ -1237,6 +1237,16 @@ func ResponderSolicitud(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, fmt.Sprintf("Atender esta solicitud dejaría tu stock de %s %s en nivel crítico (quedarían %d, mínimo %d).", d.tipo, hemoMsg, disp-d.cantidad, min), http.StatusBadRequest)
 				return
 			}
+		}
+
+		// Estado 'Disponible': las unidades transferidas quedan
+		// disponibles en la institución solicitante. Si no existe en
+		// la BD, no se puede aceptar (hay que sembrar los estados de
+		// hemocomponente).
+		disponibleID, err := resolvePorPatron("estados_hemocomponente", "%disponible%")
+		if err != nil {
+			http.Error(w, "El estado 'Disponible' no existe en la base de datos. Siembra los estados de hemocomponente (Disponible, Reservada, Entregada, Por caducar, Caducada).", http.StatusBadRequest)
+			return
 		}
 
 		// Nombre de la institución que atiende (respuesta y notificación).
@@ -1256,6 +1266,7 @@ func ResponderSolicitud(w http.ResponseWriter, r *http.Request) {
 		// instituciones, todo en una transacción.
 		tx, err := database.DB.Begin()
 		if err != nil {
+			log.Printf("Error al iniciar transacción para responder solicitud %d: %v", numID, err)
 			http.Error(w, "Error al responder la solicitud", http.StatusInternalServerError)
 			return
 		}
@@ -1265,9 +1276,10 @@ func ResponderSolicitud(w http.ResponseWriter, r *http.Request) {
 			UPDATE solicitudes_emergencia
 			SET estado_id = $1, fecha_cierre = NOW(), usuario_responde_id = $2
 			WHERE id = $3
-			  AND estado_id = (SELECT id FROM estados_solicitud WHERE LOWER(nombre) = 'pendiente')
+			  AND estado_id IN (SELECT id FROM estados_solicitud WHERE LOWER(nombre) = 'pendiente')
 		`, estadoID, sesion.ID, numID)
 		if err != nil {
+			log.Printf("Error al actualizar solicitud %d al aceptar: %v", numID, err)
 			http.Error(w, "Error al responder la solicitud", http.StatusInternalServerError)
 			return
 		}
@@ -1275,6 +1287,36 @@ func ResponderSolicitud(w http.ResponseWriter, r *http.Request) {
 		if n == 0 {
 			http.Error(w, "Esta solicitud ya fue atendida.", http.StatusBadRequest)
 			return
+		}
+
+		// Transferir el stock: las unidades asignadas (las que caducan
+		// antes, igual que las sugeridas en la lista) pasan a la
+		// institución solicitante como 'Disponible'. El stock de quien
+		// acepta baja y el de quien solicitó sube en la cantidad
+		// aceptada (como si ya las hubiera recibido).
+		for _, d := range detalles {
+			res, err := tx.Exec(`
+				UPDATE hemocomponentes h
+				SET institucion_id = $1, estado_id = $2
+				WHERE h.id IN (
+					SELECT h2.id FROM hemocomponentes h2
+					JOIN estados_hemocomponente eh ON h2.estado_id = eh.id AND eh.nombre ILIKE 'disponible'
+					WHERE h2.institucion_id = $3 AND h2.tipo_sangre_id = $4 AND h2.tipo_hemocomponente_id = $5
+					ORDER BY h2.fecha_caducidad ASC
+					LIMIT $6
+				)
+			`, instSolicitante, disponibleID, instID, d.tipoID, d.hemoID, d.cantidad)
+			if err != nil {
+				log.Printf("Error al transferir unidades para solicitud %d: %v", numID, err)
+				http.Error(w, "Error al responder la solicitud", http.StatusInternalServerError)
+				return
+			}
+			nRes, _ := res.RowsAffected()
+			if int(nRes) != d.cantidad {
+				log.Printf("No se pudieron transferir las unidades para solicitud %d (transferidas: %d, solicitadas: %d)", numID, nRes, d.cantidad)
+				http.Error(w, "No se pudieron transferir las unidades solicitadas.", http.StatusInternalServerError)
+				return
+			}
 		}
 
 		var alertaID int
@@ -1307,6 +1349,7 @@ func ResponderSolicitud(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err := tx.Commit(); err != nil {
+			log.Printf("Error al confirmar transacción para responder solicitud %d: %v", numID, err)
 			http.Error(w, "Error al responder la solicitud", http.StatusInternalServerError)
 			return
 		}
