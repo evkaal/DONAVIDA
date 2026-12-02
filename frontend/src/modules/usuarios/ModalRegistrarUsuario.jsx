@@ -54,8 +54,11 @@ export default function ModalRegistrarUsuario({ isOpen, onClose, onSaveSuccess, 
   // Roles reales de la BD; si no llegan, el fallback. Se filtra por id
   // para no duplicar: si la BD trae un id, manda su nombre.
   const rolesBase = rolesBd.length > 0 ? rolesBd : ROLES_FALLBACK;
+  // Solo roles web (1, 2, 3): los roles móviles (4 admin_movil, 5
+  // usuario_movil) no se crean desde la web — el donante se registra
+  // solo en la app y admin_movil no tiene pantallas en la app.
   const rolesDisponibles = rolesBase
-    .filter((r) => esAdminGen || r.id !== 1)
+    .filter((r) => [1, 2, 3].includes(Number(r.id)) && (esAdminGen || r.id !== 1))
     // El nombre que viene de la BD es el código interno (admin_general,
     // admin_institucion, personal_medico): se muestra el nombre legible.
     .map((r) => ({ id: r.id, label: nombreRolLegible(r.nombre) }))
@@ -102,11 +105,11 @@ export default function ModalRegistrarUsuario({ isOpen, onClose, onSaveSuccess, 
          setInstitucionesList(lista);
          // La institución es la de la sesión: un admin_institucion solo
          // crea usuarios para su propia institución (el backend también
-         // lo fuerza). Solo el admin general elige otra institución.
+         // lo fuerza). El admin general NO lleva institución por
+         // defecto: la elige solo si el rol nuevo la necesita (2 o 3);
+         // el rol 1 (Administrador general) no lleva institución.
          if (institucionSesionId) {
            setInstitucionId(institucionSesionId);
-         } else if (lista.length > 0) {
-           setInstitucionId(lista[0].id);
          }
         })
         .catch(err => console.error("Error al cargar instituciones:", err));
@@ -135,6 +138,13 @@ export default function ModalRegistrarUsuario({ isOpen, onClose, onSaveSuccess, 
       return;
     }
 
+    // La institución es obligatoria para admin de institución (2) y
+    // personal médico (3); el Administrador general (1) no lleva.
+    if (Number(rolId) !== 1 && !institucionId) {
+      setErrorForm('Selecciona la institución del usuario.');
+      return;
+    }
+
     setCargando(true);
 
     const nuevoUsuario = {
@@ -142,7 +152,10 @@ export default function ModalRegistrarUsuario({ isOpen, onClose, onSaveSuccess, 
       email: correo.trim(),
       password: password,
       rol_id: Number(rolId),
-      institucion_id: institucionId ? Number(institucionId) : null,
+      // El Administrador general (rol 1) no pertenece a ninguna
+      // institución: siempre se manda en null, aunque hubiera una
+      // seleccionada antes de cambiar el rol.
+      institucion_id: Number(rolId) === 1 ? null : (institucionId ? Number(institucionId) : null),
       // Mensaje del correo de bienvenida: solo lo ve y lo manda el admin
       // general, y solo si escribió algo (máx. 500 caracteres).
       ...(esAdminGen && mensaje.trim()
@@ -298,12 +311,25 @@ export default function ModalRegistrarUsuario({ isOpen, onClose, onSaveSuccess, 
               </div>
             </div>
 
-            {/* La institución solo se elige si eres admin general: un
-                admin_institucion no puede crear usuarios para otra
-                institución (el backend también lo fuerza), así que no se
-                le muestra el selector: ve su institución como texto de
-                solo lectura. */}
-            {esAdminGen ? (
+            {/* La institución solo se elige si eres admin general y el rol
+                nuevo la necesita (2 o 3): un admin_institucion no puede
+                crear usuarios para otra institución (el backend también
+                lo fuerza), así que no se le muestra el selector: ve su
+                institución como texto de solo lectura. El Administrador
+                general (rol 1) no pertenece a ninguna institución. */}
+            {Number(rolId) === 1 ? (
+              <div className="form-row-modal">
+                <div className="form-group-modal">
+                  <label className="form-label-modal">Institución</label>
+                  <input
+                    type="text"
+                    className="input-field-modal input-readonly-modal"
+                    value="Sin institución"
+                    readOnly
+                  />
+                </div>
+              </div>
+            ) : esAdminGen ? (
               <div className="form-row-modal">
                 <div className="form-group-modal">
                   <label className="form-label-modal">Institución</label>
@@ -312,6 +338,7 @@ export default function ModalRegistrarUsuario({ isOpen, onClose, onSaveSuccess, 
                     value={institucionId}
                     onChange={(e) => setInstitucionId(e.target.value)}
                   >
+                    <option value="">Selecciona una institución</option>
                     {institucionesList.map((inst) => (
                       <option key={inst.id} value={inst.id}>
                         {inst.nombre}

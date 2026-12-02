@@ -123,6 +123,11 @@ func GetNotificaciones(w http.ResponseWriter, r *http.Request) {
 		nt.Descripcion = nt.Mensaje
 		nt.FechaHora = nt.Fecha
 		nt.Tipo = tipoNotificacionApp(tipoAlerta)
+		// "Se necesita sangre": la app muestra el botón "Ver el mapa"
+		// que abre el mapa para elegir a qué institución ir a donar.
+		if nt.Tipo == "bloodAlert" {
+			nt.BotonAccion = "Ver el mapa →"
+		}
 		lista = append(lista, nt)
 	}
 	writeJSON(w, http.StatusOK, lista)
