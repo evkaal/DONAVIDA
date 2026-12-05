@@ -4,8 +4,10 @@ import './SolicitudUnidades.css';
 import { Sidebar, Navbar } from '../../components/layout';
 import ModalPrevisualizacion from './ModalPrevisualizacion';
 import ModalAviso from '../../components/common/ModalAviso';
-import { crearSolicitud } from '../../services/solicitudesService';
+import StatusTimeline from '../../components/common/StatusTimeline';
+import { crearSolicitud, obtenerMisSolicitudes, confirmarRecepcion } from '../../services/solicitudesService';
 import { obtenerHemocomponentes, obtenerTiposSangre } from '../../services/catalogosService';
+import { obtenerInstituciones } from '../../services/usuariosService';
 
 export default function SolicitudUnidades({ usuario, onCambiarModulo, onLogout }) {
   // Datos del solicitante tomados de la sesión. Sin fallbacks inventados:
@@ -18,6 +20,19 @@ export default function SolicitudUnidades({ usuario, onCambiarModulo, onLogout }
 
   const [prioridad, setPrioridad] = useState('critica'); // 'critica' | 'urgente' | 'normal'
   const [motivo, setMotivo] = useState('');
+  const [instituciones, setInstituciones] = useState([]);
+  const [institucionReceptoraId, setInstitucionReceptoraId] = useState('');
+  const [misSolicitudes, setMisSolicitudes] = useState([]);
+  const [confirmandoRecepcion, setConfirmandoRecepcion] = useState('');
+
+  const cargarMisSolicitudes = async () => {
+    try { setMisSolicitudes(await obtenerMisSolicitudes()); } catch (err) { console.error('Error al cargar solicitudes propias:', err); }
+  };
+
+  useEffect(() => {
+    obtenerInstituciones().then((lista) => setInstituciones(lista.filter((i) => String(i.id) !== String(usuarioSesion?.institucion_id) && String(i.nombre || '').toLowerCase().includes('banco'))));
+    if (!sinInstitucion) cargarMisSolicitudes();
+  }, []);
 
   const [unidades, setUnidades] = useState([]);
 
@@ -70,14 +85,16 @@ export default function SolicitudUnidades({ usuario, onCambiarModulo, onLogout }
   }, [cargandoCatalogos, errorCatalogo]);
 
   // Fecha y hora actual formateada según el diseño
-  const fechaActualFormateada = new Intl.DateTimeFormat('es-MX', {
-    day: 'numeric',
-    month: 'short',
+  const partesFechaActual = new Intl.DateTimeFormat('es-MX', {
+    day: '2-digit',
+    month: '2-digit',
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false
-  }).format(new Date()).replace(',', ' ·');
+    hourCycle: 'h23',
+    timeZone: 'America/Mexico_City'
+  }).formatToParts(new Date()).reduce((partes, parte) => ({ ...partes, [parte.type]: parte.value }), {});
+  const fechaActualFormateada = `${partesFechaActual.day}/${partesFechaActual.month}/${partesFechaActual.year} ${partesFechaActual.hour}:${partesFechaActual.minute}`;
 
   // Total acumulado de unidades solicitadas
   const totalUnidades = unidades.reduce((acc, u) => acc + (u.cantidad || 0), 0);
@@ -134,10 +151,15 @@ export default function SolicitudUnidades({ usuario, onCambiarModulo, onLogout }
       setAviso({ titulo: 'Sin institución', mensaje: 'Tu usuario no tiene institución asignada. Pide al administrador general que te asigne una institución.' });
       return;
     }
+    if (!institucionReceptoraId) {
+      setAviso({ titulo: 'Selecciona destino', mensaje: 'Selecciona la institución a la que enviarás esta solicitud.' });
+      return;
+    }
     setEnviando(true);
     try {
       await crearSolicitud({
         institucion_id: Number(institucionId),
+        institucion_receptora_id: Number(institucionReceptoraId),
         prioridad,
         motivo,
         unidades: unidades.map(({ tipo, hemocomponente, cantidad }) => ({
@@ -150,9 +172,7 @@ export default function SolicitudUnidades({ usuario, onCambiarModulo, onLogout }
       setUnidades([]);
       setMotivo('');
       setPrioridad('critica');
-      if (onCambiarModulo) {
-        onCambiarModulo('historico');
-      }
+      await cargarMisSolicitudes();
     } catch (err) {
       setAviso({ titulo: 'Error', mensaje: String(err?.response?.data || err?.message || 'No se pudo enviar la solicitud.') });
     } finally {
@@ -199,6 +219,32 @@ export default function SolicitudUnidades({ usuario, onCambiarModulo, onLogout }
             </div>
           )}
 
+          <section className="sol-card" style={{ marginBottom: 20 }}>
+            <h2 className="sol-card-title">Seguimiento de mis solicitudes</h2>
+            {misSolicitudes.length === 0 ? <p className="sol-card-subtitle">Aún no tienes solicitudes registradas.</p> : (
+              <div style={{ display: 'grid', gap: 10, marginTop: 12 }}>
+                {misSolicitudes.map((item) => {
+                  const enEnvio = item.estado === 'en_envio';
+                  const recibida = item.estado === 'recibida';
+                  return <div key={item.id} style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: 12, border: '1px solid #e2e8f0', borderRadius: 10 }}>
+                    <div>
+                      <strong>{item.id}</strong> · {item.institucionReceptora || 'Institución por asignar'} · {item.unidades} unidades
+                      <div style={{ color: '#64748b', fontSize: 13, marginTop: 3 }}>Estado: {enEnvio ? 'En envío' : recibida ? 'Recibida' : item.estado} · {item.fechaSolicitud}</div>
+                      <StatusTimeline status={item.estado} compact />
+                      {recibida && <div style={{ color: '#166534', fontSize: 13 }}>Recepción confirmada: {item.fechaRecepcion}</div>}
+                    </div>
+                    {enEnvio && <button type="button" className="dash-btn-primary" disabled={confirmandoRecepcion === item.id} onClick={async () => {
+                      setConfirmandoRecepcion(item.id);
+                      try { await confirmarRecepcion(item.id); await cargarMisSolicitudes(); }
+                      catch (err) { setAviso({ titulo: 'Error', mensaje: String(err?.response?.data || err?.message || 'No se pudo confirmar la recepción.') }); }
+                      finally { setConfirmandoRecepcion(''); }
+                    }}>{confirmandoRecepcion === item.id ? 'Confirmando…' : 'He recibido la unidad'}</button>}
+                  </div>;
+                })}
+              </div>
+            )}
+          </section>
+
           <div className="sol-layout-grid">
             <div className="sol-form-column">
               <section className="sol-card">
@@ -207,6 +253,14 @@ export default function SolicitudUnidades({ usuario, onCambiarModulo, onLogout }
                     <h2 className="sol-card-title">Datos de la solicitud</h2>
                     <p className="sol-card-subtitle">Institución y solicitante se toman de tu sesión</p>
                   </div>
+                </div>
+
+                <div className="sol-field-group">
+                  <label className="sol-field-label" htmlFor="institucion-receptora">Institución receptora</label>
+                  <select id="institucion-receptora" className="sol-textarea" value={institucionReceptoraId} onChange={(e) => setInstitucionReceptoraId(e.target.value)} disabled={sinInstitucion}>
+                    <option value="">Selecciona el banco de sangre receptor</option>
+                    {instituciones.map((i) => <option key={i.id} value={i.id}>{i.nombre}</option>)}
+                  </select>
                 </div>
 
                 <div className="sol-readonly-row">

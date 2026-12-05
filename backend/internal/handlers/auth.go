@@ -1,16 +1,17 @@
 package handlers
 
 import (
+	"database/sql"
 	"donavida-backend/internal/database"
 	"donavida-backend/internal/email"
 	"encoding/json"
-"database/sql"
-  "strings"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -21,6 +22,7 @@ import (
 var jwtKey = []byte(getJWTSecret())
 
 func getJWTSecret() string {
+	database.LoadDotEnv()
 	secret := os.Getenv("JWT_SECRET")
 	if secret == "" {
 		secret = os.Getenv("JWT_Secret")
@@ -340,14 +342,14 @@ func GetDashboardStats(w http.ResponseWriter, r *http.Request) {
 	// institución; sin institución, los conteos quedan en 0.
 	instID := institucionParaConsulta(r)
 
-	var uniDisponibles, proxCaducar, SolPendientes, nivCriticos int
+	var uniDisponibles, volumenDisponibleML, proxCaducar, SolPendientes, nivCriticos int
 
 	// 2. Unidades disponibles (Si instID es 0 trae todo, si tiene valor filtra por institución)
 	err := database.DB.QueryRow(`
-		SELECT COUNT(h.id) FROM hemocomponentes h
+		SELECT COUNT(h.id), COALESCE(SUM(h.volumen_ml), 0) FROM hemocomponentes h
 		JOIN estados_hemocomponente e ON h.estado_id = e.id
 		WHERE e.nombre ILIKE 'disponible' AND ($1 = 0 OR h.institucion_id = $1)
-	`, instID).Scan(&uniDisponibles)
+	`, instID).Scan(&uniDisponibles, &volumenDisponibleML)
 	if err != nil {
 		log.Printf("Error al consultar unidades disponibles: %v", err)
 	}
@@ -399,6 +401,7 @@ func GetDashboardStats(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]int{
 		"totalUnidades":         uniDisponibles,
+		"volumenDisponibleMl":   volumenDisponibleML,
 		"proximasCaducar":       proxCaducar,
 		"solicitudesPendientes": SolPendientes,
 		"nivelesCriticos":       nivCriticos,
@@ -432,27 +435,26 @@ func GetStockPorTipo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type StockTipo struct {
-		Tipo      string `json:"tipo"`
-		Cantidad  int    `json:"cantidad"`
-		EsCritico bool   `json:"esCritico"`
+		Tipo           string `json:"tipo"`
+		Hemocomponente string `json:"hemocomponente"`
+		Cantidad       int    `json:"cantidad"`
+		Unidades       int    `json:"unidades"`
+		VolumenML      int    `json:"volumenMl"`
+		StockMinimo    int    `json:"stockMinimo"`
+		StockMinimoML  int    `json:"stockMinimoMl"`
+		Estado         string `json:"estado"`
+		EsCritico      bool   `json:"esCritico"`
 	}
 
-	// Agregado por tipo: la cantidad es la suma de sus 4 combinaciones y
-	// es crítico si alguna combinación está por debajo de su mínimo.
+	nombreColumnas := map[string]string{"sangreTotal": "Sangre total", "concEritrocitario": "Concentrado eritrocitario", "plasmaFresco": "Plasma fresco", "plaquetas": "Plaquetas"}
 	stockList := []StockTipo{}
 	for _, tipo := range ordenTiposSangre {
-		st := StockTipo{Tipo: tipo}
 		for _, c := range celdas {
 			if c.Tipo != tipo {
 				continue
 			}
-			st.Cantidad += c.Cant
-			// Mismo comparador que el KPI (disponible <= mínimo).
-			if c.Estado != "normal" {
-				st.EsCritico = true
-			}
+			stockList = append(stockList, StockTipo{Tipo: tipo, Hemocomponente: nombreColumnas[c.Col], Cantidad: c.Cant, Unidades: c.Cant, VolumenML: c.VolumenML, StockMinimo: c.Min, StockMinimoML: c.MinimoML, Estado: c.Estado, EsCritico: c.Estado != "normal"})
 		}
-		stockList = append(stockList, st)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -556,7 +558,7 @@ func GetActividadReciente(w http.ResponseWriter, r *http.Request) {
 			SELECT 'SOL-' || LPAD(s.id::text, 4, '0') AS folio,
 			       'Solicitud registrada · ' || STRING_AGG(DISTINCT ts.grupo_abo || ts.factor_rh || ' · ' || th.componente, ', ') AS operacion,
 			       u.nombre AS responsable,
-			       TO_CHAR(s.fecha_solicitud, 'DD Mon · HH24:MI') AS fecha_hora,
+			       TO_CHAR(s.fecha_solicitud AT TIME ZONE 'America/Mexico_City', 'DD/MM/YYYY HH24:MI') AS fecha_hora,
 			       s.fecha_solicitud AS fecha_ord
 			FROM solicitudes_emergencia s
 			JOIN solicitud_detalles sd ON sd.solicitud_id = s.id
@@ -589,7 +591,7 @@ func GetActividadReciente(w http.ResponseWriter, r *http.Request) {
 
 // RegistrarUnidad atiende la ruta POST /api/unidades
 type UnidadInput struct {
-	Codigo          string `json:"codigo"` // IGNORADO: el código lo genera el servidor (UN-0000, UN-0001, ...)
+	Codigo          string `json:"codigo"`         // IGNORADO: el código lo genera el servidor (UN-0000, UN-0001, ...)
 	TipoSangre      string `json:"tipoSangre"`     // Ej: "O+"
 	Hemocomponente  string `json:"hemocomponente"` // Ej: "Concentrado eritrocitario"
 	Volumen         string `json:"volumen"`
@@ -746,6 +748,19 @@ func RegistrarUnidad(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Estado no válido: "+estadoNombre, http.StatusBadRequest)
 		return
 	}
+	volumenTexto := strings.TrimSpace(strings.ToLower(input.Volumen))
+	volumenTexto = regexp.MustCompile(`[^0-9]`).ReplaceAllString(volumenTexto, "")
+	volumenML := 0
+	if volumenTexto != "" {
+		volumenML, err = strconv.Atoi(volumenTexto)
+		if err != nil || volumenML <= 0 {
+			http.Error(w, "El volumen debe ser un número de mililitros mayor a cero.", http.StatusBadRequest)
+			return
+		}
+	}
+	if volumenML == 0 {
+		_ = database.DB.QueryRow(`SELECT COALESCE(volumen_ml, 0) FROM tipos_hemocomponente WHERE id = $1`, tipoHemocomponenteID).Scan(&volumenML)
+	}
 
 	// 4. Insertar en hemocomponentes con el código generado por el servidor
 	// (el codigo que mande el cliente se ignora). Si dos registros chocan
@@ -768,10 +783,10 @@ func RegistrarUnidad(w http.ResponseWriter, r *http.Request) {
 		}
 		errInsert := tx.QueryRow(`
 			INSERT INTO hemocomponentes
-			(codigo_unidad, tipo_sangre_id, tipo_hemocomponente_id, estado_id, institucion_id, fecha_extraccion, fecha_caducidad)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			(codigo_unidad, tipo_sangre_id, tipo_hemocomponente_id, estado_id, institucion_id, fecha_extraccion, fecha_caducidad, volumen_ml)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 			RETURNING id
-		`, codigo, tipoSangreID, tipoHemocomponenteID, estadoID, institucionID, input.FechaExtraccion, input.FechaCaducidad).Scan(&nuevoID)
+		`, codigo, tipoSangreID, tipoHemocomponenteID, estadoID, institucionID, input.FechaExtraccion, input.FechaCaducidad, volumenML).Scan(&nuevoID)
 		if errInsert != nil {
 			tx.Rollback()
 			if intento == 0 && strings.Contains(errInsert.Error(), "duplicate key") {
@@ -797,10 +812,11 @@ func RegistrarUnidad(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"mensaje": "Unidad registrada con éxito en la BD",
-		"id":      nuevoID,
-		"codigo":  codigoGenerado,
-		"folio":   codigoGenerado,
+		"mensaje":   "Unidad registrada con éxito en la BD",
+		"id":        nuevoID,
+		"codigo":    codigoGenerado,
+		"folio":     codigoGenerado,
+		"volumenMl": volumenML,
 	})
 }
 
@@ -1237,14 +1253,14 @@ func GetUsuarios(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 
 	type UsuarioResponse struct {
-		ID          int    `json:"id"`
-		Nombre      string `json:"nombre"`
-		Email       string `json:"email"`
+		ID            int    `json:"id"`
+		Nombre        string `json:"nombre"`
+		Email         string `json:"email"`
 		Rol           string `json:"rol"`
 		Institucion   string `json:"institucion"`
 		InstitucionID *int   `json:"institucion_id"`
 		Activo        bool   `json:"activo"`
-		CreatedAt   string `json:"created_at"`
+		CreatedAt     string `json:"created_at"`
 	}
 
 	var usuarios []UsuarioResponse

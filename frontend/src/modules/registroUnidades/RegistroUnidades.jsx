@@ -68,6 +68,7 @@ export default function RegistroUnidades({ usuario, onCambiarModulo, onLogout })
   const [filtroTipo, setFiltroTipo] = useState('todos');
   const [filtroHemo, setFiltroHemo] = useState('todos');
   const [filtroEstado, setFiltroEstado] = useState('todos');
+  const [ordenUnidades, setOrdenUnidades] = useState('recientes');
 
   // LISTA DE UNIDADES REGISTRADAS
   const [unidades, setUnidades] = useState([]);
@@ -103,7 +104,7 @@ export default function RegistroUnidades({ usuario, onCambiarModulo, onLogout })
       return;
     }
     try {
-      const data = await getUnidades(institucionIdSesion);
+      const data = await getUnidades(institucionIdSesion, ordenUnidades);
       const lista = Array.isArray(data) ? data : [];
       setUnidades(lista.map((u) => ({
         id: u.id,
@@ -118,13 +119,15 @@ export default function RegistroUnidades({ usuario, onCambiarModulo, onLogout })
         fechaExtraccion: u.fechaExtraccion || u.fechaIngreso || '',
         caducidad: u.fechaCaducidad || u.caducidad || '',
         estado: u.estado || 'Disponible',
+        volumenMl: u.volumenMl || 0,
+        fechaRegistro: u.fechaRegistro || '',
       })));
     } catch (err) {
       console.error("Error al cargar unidades:", err);
     }
   };
 
-  useEffect(() => { cargarUnidades(); }, []);
+  useEffect(() => { cargarUnidades(); }, [ordenUnidades]);
 
   const handleGuardarUnidad = () => {
     // El modal ya registró la unidad en la API; recargamos la tabla real.
@@ -226,6 +229,12 @@ export default function RegistroUnidades({ usuario, onCambiarModulo, onLogout })
 
               <div className="reg-selects-group">
                 <div className="reg-custom-select-wrapper">
+                  <select className="reg-filter-select" value={ordenUnidades} onChange={(e) => setOrdenUnidades(e.target.value)} aria-label="Ordenar unidades">
+                    <option value="recientes">Más recientes primero</option>
+                    <option value="caducidad">Próximas a caducar</option>
+                  </select>
+                </div>
+                <div className="reg-custom-select-wrapper">
                   <select className="reg-filter-select" value={filtroTipo} onChange={(e) => setFiltroTipo(e.target.value)}>
                     <option value="todos">Tipo sanguíneo</option>
                     {tiposSangre.map((t) => (
@@ -264,6 +273,8 @@ export default function RegistroUnidades({ usuario, onCambiarModulo, onLogout })
                     <th>FOLIO</th>
                     <th>TIPO</th>
                     <th>HEMOCOMPONENTE</th>
+                    <th>VOLUMEN</th>
+                    <th>FECHA DE REGISTRO</th>
                     <th>FECHA DE EXTRACCIÓN</th>
                     <th>CADUCIDAD</th>
                     <th>ESTADO</th>
@@ -281,6 +292,8 @@ export default function RegistroUnidades({ usuario, onCambiarModulo, onLogout })
                           </span>
                         </td>
                         <td className="cell-hemo">{u.hemocomponente}</td>
+                        <td className="cell-date">{Number(u.volumenMl).toLocaleString('es-MX')} ml</td>
+                        <td className="cell-date">{u.fechaRegistro ? new Intl.DateTimeFormat('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Mexico_City' }).format(new Date(u.fechaRegistro)) : '—'}</td>
                         <td className="cell-date">{u.fechaExtraccion}</td>
                         <td className="cell-date">{u.caducidad}</td>
                         <td>
@@ -315,7 +328,7 @@ export default function RegistroUnidades({ usuario, onCambiarModulo, onLogout })
                     ))
                   ) : (
                     <tr>
-                      <td colSpan="7" className="reg-table-empty-cell">
+                      <td colSpan="9" className="reg-table-empty-cell">
                         <div className="reg-empty-placeholder">
                           <p className="reg-empty-title">Sin unidades registradas hoy (0)</p>
                           <span className="reg-empty-sub">

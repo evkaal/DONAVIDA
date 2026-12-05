@@ -3,6 +3,7 @@ import { obtenerUsuarioSesion } from '../../services/sesionService';
 import './SolicitudesEntrantes.css';
 import { Sidebar, Navbar } from '../../components/layout';
 import ModalAviso from '../../components/common/ModalAviso';
+import StatusTimeline from '../../components/common/StatusTimeline';
 import { obtenerSolicitudesEntrantes, responderSolicitud } from '../../services/solicitudesService';
 import { normalizarHemocomponente } from '../../services/catalogosService';
 
@@ -40,7 +41,8 @@ export default function SolicitudesEntrantes({ usuario, onCambiarModulo, onLogou
 
   const calcularConteos = (lista) => ({
     pendientes: lista.filter((x) => estadoParaTablero(x) === 'pendiente').length,
-    aceptadas: lista.filter((x) => estadoParaTablero(x) === 'aceptada').length,
+    enEnvio: lista.filter((x) => estadoParaTablero(x) === 'en_envio').length,
+    recibidas: lista.filter((x) => estadoParaTablero(x) === 'recibida').length,
     rechazadas: lista.filter((x) => estadoParaTablero(x) === 'rechazada').length,
     todas: lista.length,
   });
@@ -48,8 +50,8 @@ export default function SolicitudesEntrantes({ usuario, onCambiarModulo, onLogou
   const cargarEntrantes = async () => {
     if (sinInstitucion) {
       setSolicitudes([]);
-      setConteos({ pendientes: 0, aceptadas: 0, rechazadas: 0, todas: 0 });
-      return;
+      setConteos({ pendientes: 0, enEnvio: 0, recibidas: 0, rechazadas: 0, todas: 0 });
+      return [];
     }
     try {
       setErrorCarga('');
@@ -57,9 +59,12 @@ export default function SolicitudesEntrantes({ usuario, onCambiarModulo, onLogou
       const lista = Array.isArray(data) ? data : [];
       setSolicitudes(lista);
       setConteos(calcularConteos(lista));
+      setSolicitudSeleccionada((prev) => prev ? (lista.find((item) => item.id === prev.id) || prev) : prev);
+      return lista;
     } catch (err) {
       console.error("Error al cargar solicitudes entrantes:", err);
       setErrorCarga(err?.response?.data || err?.message || 'No se pudieron cargar las solicitudes entrantes.');
+      return [];
     }
   };
 
@@ -70,7 +75,8 @@ export default function SolicitudesEntrantes({ usuario, onCambiarModulo, onLogou
 
   const [conteos, setConteos] = useState({
     pendientes: 0,
-    aceptadas: 0,
+    enEnvio: 0,
+    recibidas: 0,
     rechazadas: 0,
     todas: 0
   });
@@ -79,7 +85,8 @@ export default function SolicitudesEntrantes({ usuario, onCambiarModulo, onLogou
     // Filtro por pestaña (con el estado derivado: el rechazo automático
     // cuenta en "Rechazadas", no en "Pendientes").
     if (tabActiva === 'pendientes' && estadoParaTablero(item) !== 'pendiente') return false;
-    if (tabActiva === 'aceptadas' && estadoParaTablero(item) !== 'aceptada') return false;
+    if (tabActiva === 'en_envio' && estadoParaTablero(item) !== 'en_envio') return false;
+    if (tabActiva === 'recibidas' && estadoParaTablero(item) !== 'recibida') return false;
     if (tabActiva === 'rechazadas' && estadoParaTablero(item) !== 'rechazada') return false;
 
     // Filtro por texto (ID o Institución)
@@ -111,9 +118,12 @@ export default function SolicitudesEntrantes({ usuario, onCambiarModulo, onLogou
       const res = await responderSolicitud(id, 'aceptar');
       // La institución que atendió es la de la sesión (el backend también
       // la devuelve en atendidaPor).
-      actualizarEstadoLocal(id, 'aceptada', {
+      actualizarEstadoLocal(id, 'en_envio', {
         atendidaPor: res?.atendidaPor || usuarioSesion?.institucion || '',
       });
+      // Vuelve a consultar el detalle para refrescar disponibilidad después
+      // de reservar las bolsas; el objeto seleccionado inicial queda obsoleto.
+      await cargarEntrantes();
     } catch (err) {
       setAviso({ titulo: 'Error', mensaje: String(err?.response?.data || err?.message || 'No se pudo aceptar la solicitud.') });
     }
@@ -168,6 +178,8 @@ export default function SolicitudesEntrantes({ usuario, onCambiarModulo, onLogou
     const e = (estado || '').toLowerCase().trim();
     const mapa = {
       pendiente: ['badge-pendiente', 'dot-pendiente', 'Pendiente'],
+	  en_envio: ['badge-aceptada', 'dot-aceptada', 'En envío'],
+	  recibida: ['badge-completada', 'dot-completada', 'Recibida'],
       aceptada: ['badge-aceptada', 'dot-aceptada', 'Aceptada'],
       completada: ['badge-completada', 'dot-completada', 'Completada'],
       rechazada: ['badge-rechazada', 'dot-rechazada', 'Rechazada'],
@@ -244,13 +256,11 @@ export default function SolicitudesEntrantes({ usuario, onCambiarModulo, onLogou
                     <span className="sentr-tab-counter">{conteos.pendientes}</span>
                   </button>
 
-                  <button
-                    type="button"
-                    className={`sentr-tab-btn ${tabActiva === 'aceptadas' ? 'active' : ''}`}
-                    onClick={() => setTabActiva('aceptadas')}
-                  >
-                    <span>Aceptadas</span>
-                    <span className="sentr-tab-counter">{conteos.aceptadas}</span>
+                  <button type="button" className={`sentr-tab-btn ${tabActiva === 'en_envio' ? 'active' : ''}`} onClick={() => setTabActiva('en_envio')}>
+                    <span>En envío</span><span className="sentr-tab-counter">{conteos.enEnvio}</span>
+                  </button>
+                  <button type="button" className={`sentr-tab-btn ${tabActiva === 'recibidas' ? 'active' : ''}`} onClick={() => setTabActiva('recibidas')}>
+                    <span>Recibidas</span><span className="sentr-tab-counter">{conteos.recibidas}</span>
                   </button>
 
                   <button
@@ -313,10 +323,7 @@ export default function SolicitudesEntrantes({ usuario, onCambiarModulo, onLogou
                           <td className="cell-sentr-units">{item.totalUnidades}</td>
                           <td className="cell-sentr-date">{item.fechaSolicitud}</td>
                           <td>
-                            {/* Rechazo automático POR INSTITUCIÓN: la
-                                solicitud sigue Pendiente para otras
-                                instituciones con stock, pero esta no
-                                debería aceptarla (stock menor a 5). */}
+                      {/* Se marca como automática si el stock no alcanza la cantidad solicitada. */}
                             {item.rechazoAutomatico && item.estado === 'pendiente' ? (
                               <span className="sentr-badge badge-rechazada" title={item.motivoRechazo || 'Stock menor a 5'}>
                                 <span className="sentr-dot dot-rechazada"></span>
@@ -334,7 +341,7 @@ export default function SolicitudesEntrantes({ usuario, onCambiarModulo, onLogou
                           <div className="sentr-empty-placeholder">
                             <p className="sentr-empty-title">Sin solicitudes entrantes (0)</p>
                             <span className="sentr-empty-sub">
-                              Aún no hay solicitudes de otras instituciones pendientes de atender.
+                        Aún no hay solicitudes dirigidas a tu institución pendientes de atender.
                             </span>
                           </div>
                         </td>
@@ -353,11 +360,13 @@ export default function SolicitudesEntrantes({ usuario, onCambiarModulo, onLogou
                     <div className="sentr-detail-title-group">
                       <h2 className="sentr-detail-id">{solicitudSeleccionada.id}</h2>
                       <span className="sentr-detail-date-sub">
-                        Recibida el {solicitudSeleccionada.fechaCompleta || solicitudSeleccionada.fechaSolicitud}
+                        Solicitada el {solicitudSeleccionada.fechaCompleta || solicitudSeleccionada.fechaSolicitud}
                       </span>
                     </div>
                     <div>{renderPrioridadBadge(solicitudSeleccionada.prioridad)}</div>
                   </div>
+
+                  <StatusTimeline status={solicitudSeleccionada.estado} />
 
                   {/* Metadatos de institución, solicitante y num. tel */}
                   <div className="sentr-detail-meta-list">
@@ -470,7 +479,7 @@ export default function SolicitudesEntrantes({ usuario, onCambiarModulo, onLogou
 
                   {solicitudSeleccionada.estado === 'pendiente' && solicitudSeleccionada.rechazoAutomatico && (
                     <div className="sentr-status-notice notice-rechazada">
-                      Rechazada automáticamente para tu institución: {solicitudSeleccionada.motivoRechazo || 'tu stock del tipo solicitado es menor a 5.'} La solicitud sigue pendiente para otras instituciones con stock.
+                      No se puede aceptar automáticamente: {solicitudSeleccionada.motivoRechazo || 'el stock no alcanza la cantidad solicitada.'}
                     </div>
                   )}
 
@@ -480,12 +489,9 @@ export default function SolicitudesEntrantes({ usuario, onCambiarModulo, onLogou
                     </div>
                   )}
 
-                  {solicitudSeleccionada.estado === 'aceptada' && (
-                    <div className="sentr-status-notice notice-aceptada">
-                      Esta solicitud ya fue aceptada y transferida.
-                      {solicitudSeleccionada.atendidaPor ? ` Atendida por ${solicitudSeleccionada.atendidaPor}.` : ''}
-                    </div>
-                  )}
+                  {solicitudSeleccionada.estado === 'en_envio' && <div className="sentr-status-notice notice-aceptada">La solicitud fue aceptada y está en envío hacia {solicitudSeleccionada.institucion}. {solicitudSeleccionada.atendidaPor ? `Atendida por ${solicitudSeleccionada.atendidaPor}.` : ''}</div>}
+
+                  {solicitudSeleccionada.estado === 'recibida' && <div className="sentr-status-notice notice-aceptada">La sangre fue recibida por {solicitudSeleccionada.institucion}.</div>}
 
                   {solicitudSeleccionada.estado === 'rechazada' && (
                     <div className="sentr-status-notice notice-rechazada">

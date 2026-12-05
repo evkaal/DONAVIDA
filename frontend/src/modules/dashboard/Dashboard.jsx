@@ -27,6 +27,7 @@ export default function Dashboard({ usuario, onLogout, onCambiarModulo }) {
   const [adminResumen, setAdminResumen] = useState(null);
   // Matriz de stock (GET /api/stock) para el desglose por hemocomponente.
   const [stockMatriz, setStockMatriz] = useState([]);
+  const [hemocomponenteSeleccionado, setHemocomponenteSeleccionado] = useState('Todos');
   const [cargando, setCargando] = useState(true);
   // Actividad reciente real (GET /api/dashboard/actividad): unidades
   // registradas y solicitudes recientes. Antes era un estado vacío fijo
@@ -101,6 +102,21 @@ export default function Dashboard({ usuario, onLogout, onCambiarModulo }) {
   );
 
   const totalesAdmin = adminResumen?.totales || {};
+  const stockTiposVisibles = hemocomponenteSeleccionado === 'Todos'
+    ? [...new Set(stockTipos.map((item) => item.tipo))].map((tipo) => {
+        const componentes = stockTipos.filter((item) => item.tipo === tipo);
+        const critico = componentes.some((item) => item.esCritico);
+        return {
+          tipo,
+          hemocomponente: 'Todos los componentes',
+          volumenMl: componentes.reduce((total, item) => total + (item.volumenMl || 0), 0),
+          unidades: componentes.reduce((total, item) => total + (item.unidades || 0), 0),
+          stockMinimo: componentes.reduce((total, item) => total + (item.stockMinimo || 0), 0),
+          stockMinimoMl: componentes.reduce((total, item) => total + (item.stockMinimoMl || 0), 0),
+          esCritico: critico,
+        };
+      })
+    : stockTipos.filter((item) => item.hemocomponente === hemocomponenteSeleccionado);
 
   return (
     <div className="dona-page-wrapper dash-wrapper">
@@ -184,19 +200,19 @@ export default function Dashboard({ usuario, onLogout, onCambiarModulo }) {
               <>
                 {kpi("Instituciones registradas", "/assets/iconos_registroU/edificio.png", "Instituciones", totalesAdmin.instituciones ?? 0, "Hospitales y bancos de sangre", "badge-blue-subtle")}
                 {kpi("Usuarios registrados", "/assets/iconos_dash/usuarios.png", "Usuarios registrados", totalesAdmin.usuarios ?? 0, "Total en el sistema", "badge-blue-subtle")}
-                {kpi("Unidades disponibles", "/assets/iconos_dash/sangre.png", "Unidades disponibles", totalesAdmin.unidadesDisponibles ?? 0, "En toda la red", "badge-red-subtle")}
+                {kpi("Unidades disponibles", "/assets/iconos_dash/sangre.png", "Unidades disponibles", totalesAdmin.unidadesDisponibles ?? 0, `En toda la red · ${(totalesAdmin.volumenDisponibleMl ?? 0).toLocaleString('es-MX')} ml`, "badge-red-subtle")}
                 {kpi("Solicitudes pendientes", "/assets/iconos_dash/bandeja.png", "Solicitudes pendientes", totalesAdmin.solicitudesPendientes ?? 0, "En toda la red", "badge-orange-subtle")}
               </>
             ) : esAdmin ? (
               <>
-                {kpi("Stock total", "/assets/iconos_dash/sangre.png", "Stock total", stats.totalUnidades || 0, "Unidades en inventario", "badge-red-subtle")}
+                {kpi("Stock total", "/assets/iconos_dash/sangre.png", "Stock total", stats.totalUnidades || 0, `${(stats.volumenDisponibleMl || 0).toLocaleString('es-MX')} ml en inventario`, "badge-red-subtle")}
                 {kpi("Próximas a caducar", "/assets/iconos_dash/reloj.png", "Próximas a caducar", stats.proximasCaducar || 0, "Próximos 7 días", "badge-orange-subtle")}
                 {kpi("Combinaciones en nivel crítico", "/assets/iconos_dash/advertencia.png", "Combinaciones en nivel crítico", stats.nivelesCriticos || 0, "Combinaciones bajo el mínimo · máx. 32", "badge-crimson-subtle")}
                 {kpi("Solicitudes pendientes", "/assets/iconos_dash/bandeja.png", "Solicitudes pendientes", stats.solicitudesPendientes || 0, "Urgentes por atender", "badge-blue-subtle")}
               </>
             ) : (
               <>
-                {kpi("Unidades disponibles", "/assets/iconos_dash/sangre.png", "Unidades disponibles", stats.totalUnidades || 0, "Inventario actual", "badge-red-subtle")}
+                {kpi("Unidades disponibles", "/assets/iconos_dash/sangre.png", "Unidades disponibles", stats.totalUnidades || 0, `Inventario actual · ${(stats.volumenDisponibleMl || 0).toLocaleString('es-MX')} ml`, "badge-red-subtle")}
                 {kpi("Próximas a caducar", "/assets/iconos_dash/reloj.png", "Próximas a caducar", stats.proximasCaducar || 0, "Próximos 7 días", "badge-orange-subtle")}
                 {kpi("Solicitudes pendientes", "/assets/iconos_dash/bandeja.png", "Solicitudes pendientes", stats.solicitudesPendientes || 0, "Urgentes por atender", "badge-blue-subtle")}
                 {kpi("Niveles críticos", "/assets/iconos_dash/advertencia.png", "Niveles críticos", stats.nivelesCriticos || 0, "Bajo umbral mínimo", "badge-crimson-subtle")}
@@ -213,21 +229,26 @@ export default function Dashboard({ usuario, onLogout, onCambiarModulo }) {
               <div className="dash-card-header">
                 <div>
                   <h2 className="dash-card-title">Disponibles por hemocomponente</h2>
-                  <p className="dash-card-subtitle">Unidades disponibles hoy, por tipo de componente</p>
+                  <p className="dash-card-subtitle">Volumen y bolsas disponibles por componente</p>
                 </div>
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", padding: "0 16px 16px" }}>
                 {[
-                  ["Sangre total", stockMatriz.reduce((a, f) => a + (f.sangreTotal?.cant || 0), 0)],
-                  ["Concentrado eritrocitario", stockMatriz.reduce((a, f) => a + (f.concEritrocitario?.cant || 0), 0)],
-                  ["Plasma fresco", stockMatriz.reduce((a, f) => a + (f.plasmaFresco?.cant || 0), 0)],
-                  ["Plaquetas", stockMatriz.reduce((a, f) => a + (f.plaquetas?.cant || 0), 0)],
-                ].map(([nombre, valor]) => (
+                  ["Sangre total", "sangreTotal"],
+                  ["Concentrado eritrocitario", "concEritrocitario"],
+                  ["Plasma fresco", "plasmaFresco"],
+                  ["Plaquetas", "plaquetas"],
+                ].map(([nombre, key]) => {
+                  const unidades = stockMatriz.reduce((a, f) => a + (f[key]?.cant || 0), 0);
+                  const volumen = stockMatriz.reduce((a, f) => a + (f[key]?.volumenMl || 0), 0);
+                  return (
                   <div key={nombre} style={{ flex: "1 1 160px", backgroundColor: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "12px", padding: "14px 16px" }}>
                     <div style={{ fontSize: "0.85rem", color: "#64748b", fontWeight: "600" }}>{nombre}</div>
-                    <div style={{ fontSize: "1.5rem", fontWeight: "700", color: "#1e293b", marginTop: "4px" }}>{valor}</div>
+                    <div style={{ fontSize: "1.5rem", fontWeight: "700", color: "#1e293b", marginTop: "4px" }}>{volumen.toLocaleString('es-MX')} ml</div>
+                    <div style={{ fontSize: "0.85rem", color: "#64748b" }}>{unidades.toLocaleString('es-MX')} unidades</div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
           )}
@@ -238,7 +259,7 @@ export default function Dashboard({ usuario, onLogout, onCambiarModulo }) {
               <div className="dash-card-header">
                 <div>
                   <h2 className="dash-card-title">Stock por tipo sanguíneo</h2>
-                  <p className="dash-card-subtitle">Unidades disponibles hoy</p>
+                  <p className="dash-card-subtitle">Volumen y unidades disponibles por hemocomponente</p>
                 </div>
                 <div className="dash-chart-legend">
                   <span>
@@ -251,6 +272,9 @@ export default function Dashboard({ usuario, onLogout, onCambiarModulo }) {
               </div>
 
               <div className="dash-chart-body-container" style={{ padding: "16px" }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
+                  {['Todos', 'Sangre total', 'Concentrado eritrocitario', 'Plasma fresco', 'Plaquetas'].map((nombre) => <button key={nombre} type="button" onClick={() => setHemocomponenteSeleccionado(nombre)} style={{ border: '1px solid #cbd5e1', borderRadius: 999, padding: '6px 12px', background: hemocomponenteSeleccionado === nombre ? '#0f766e' : '#fff', color: hemocomponenteSeleccionado === nombre ? '#fff' : '#334155', cursor: 'pointer' }}>{nombre}</button>)}
+                </div>
                 <div
                   style={{
                     display: "flex",
@@ -266,18 +290,18 @@ export default function Dashboard({ usuario, onLogout, onCambiarModulo }) {
                       Cargando stock o sin registros disponibles...
                     </div>
                   ) : (
-                    stockTipos.map((item, index) => {
+                    stockTiposVisibles.map((item, index) => {
                       // Crítico lo decide el backend (esCritico) con el
                       // mismo criterio de umbrales que el KPI "Niveles
                       // críticos": ya no es el "≤ 10" hardcodeado. Si el
                       // backend aún no devuelve esCritico, se usa la
                       // regla vieja como fallback.
                       const esCritico = item.esCritico === undefined ? item.cantidad <= 10 : item.esCritico;
-                      const alturaBarra = Math.min(item.cantidad * 3, 100);
+                      const alturaBarra = Math.min((item.volumenMl || 0) / Math.max(1, ...stockTiposVisibles.map((x) => x.volumenMl || 0)) * 90, 90);
                       return (
-                        <div key={`${item.tipo}-${index}`} style={{ display: "flex", flexDirection: "column", alignItems: "center", flex: 1 }}>
-                          <span style={{ fontSize: "0.75rem", fontWeight: "600", marginBottom: "4px", color: "#64748b" }}>
-                            {item.cantidad}
+                        <div key={`${item.tipo}-${item.hemocomponente}-${index}`} title={`${item.tipo} · ${item.hemocomponente}: ${item.volumenMl.toLocaleString('es-MX')} ml, ${item.unidades} unidades, mínimo ${item.stockMinimo} unidades / ${item.stockMinimoMl} ml · ${esCritico ? 'Crítico' : 'Normal'}`} style={{ display: "flex", flexDirection: "column", alignItems: "center", flex: 1, minWidth: 55 }}>
+                          <span style={{ fontSize: "0.65rem", fontWeight: "600", marginBottom: "4px", color: "#64748b", textAlign: 'center' }}>
+                            {item.volumenMl.toLocaleString('es-MX')} ml<br />{item.unidades} u.
                           </span>
                           <div style={{ width: "100%", maxWidth: "36px", height: "90px", backgroundColor: "#f1f5f9", borderRadius: "6px", display: "flex", alignItems: "flex-end" }}>
                             <div style={{ width: "100%", height: `${alturaBarra}%`, backgroundColor: esCritico ? "#dc2626" : "#22c55e", borderRadius: "6px", transition: "height 0.3s" }}></div>

@@ -1,8 +1,8 @@
 package handlers
 
 import (
-	"donavida-backend/internal/database"
 	"database/sql"
+	"donavida-backend/internal/database"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -46,17 +46,18 @@ func GetAdminResumen(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var totales struct {
-		Instituciones          int `json:"instituciones"`
-		Usuarios                int `json:"usuarios"`
-		UnidadesDisponibles     int `json:"unidadesDisponibles"`
-		SolicitudesPendientes   int `json:"solicitudesPendientes"`
+		Instituciones         int `json:"instituciones"`
+		Usuarios              int `json:"usuarios"`
+		UnidadesDisponibles   int `json:"unidadesDisponibles"`
+		VolumenDisponibleMl   int `json:"volumenDisponibleMl"`
+		SolicitudesPendientes int `json:"solicitudesPendientes"`
 	}
 	_ = database.DB.QueryRow(`SELECT COUNT(*) FROM instituciones WHERE activo = true`).Scan(&totales.Instituciones)
 	_ = database.DB.QueryRow(`SELECT COUNT(*) FROM usuarios WHERE estado = true`).Scan(&totales.Usuarios)
 	_ = database.DB.QueryRow(`
-		SELECT COUNT(h.id) FROM hemocomponentes h
+		SELECT COUNT(h.id), COALESCE(SUM(h.volumen_ml), 0) FROM hemocomponentes h
 		JOIN estados_hemocomponente e ON h.estado_id = e.id
-		WHERE e.nombre ILIKE 'disponible'`).Scan(&totales.UnidadesDisponibles)
+		WHERE e.nombre ILIKE 'disponible'`).Scan(&totales.UnidadesDisponibles, &totales.VolumenDisponibleMl)
 	_ = database.DB.QueryRow(`
 		SELECT COUNT(s.id) FROM solicitudes_emergencia s
 		JOIN estados_solicitud e ON s.estado_id = e.id
@@ -67,12 +68,16 @@ func GetAdminResumen(w http.ResponseWriter, r *http.Request) {
 		Nombre                string `json:"nombre"`
 		Usuarios              int    `json:"usuarios"`
 		UnidadesDisponibles   int    `json:"unidadesDisponibles"`
+		VolumenDisponibleMl   int    `json:"volumenDisponibleMl"`
 		SolicitudesPendientes int    `json:"solicitudesPendientes"`
 	}
 	rows, err := database.DB.Query(`
 		SELECT i.id, i.nombre,
 			(SELECT COUNT(*) FROM usuarios u WHERE u.institucion_id = i.id AND u.estado = true),
 			(SELECT COUNT(*) FROM hemocomponentes h
+			 JOIN estados_hemocomponente eh ON h.estado_id = eh.id
+			 WHERE h.institucion_id = i.id AND eh.nombre ILIKE 'disponible'),
+			(SELECT COALESCE(SUM(h.volumen_ml), 0) FROM hemocomponentes h
 			 JOIN estados_hemocomponente eh ON h.estado_id = eh.id
 			 WHERE h.institucion_id = i.id AND eh.nombre ILIKE 'disponible'),
 			(SELECT COUNT(*) FROM solicitudes_emergencia s
@@ -89,7 +94,7 @@ func GetAdminResumen(w http.ResponseWriter, r *http.Request) {
 	instituciones := []fila{}
 	for rows.Next() {
 		var f fila
-		if err := rows.Scan(&f.ID, &f.Nombre, &f.Usuarios, &f.UnidadesDisponibles, &f.SolicitudesPendientes); err != nil {
+		if err := rows.Scan(&f.ID, &f.Nombre, &f.Usuarios, &f.UnidadesDisponibles, &f.VolumenDisponibleMl, &f.SolicitudesPendientes); err != nil {
 			continue
 		}
 		instituciones = append(instituciones, f)

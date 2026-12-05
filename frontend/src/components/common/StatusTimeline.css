@@ -1,0 +1,178 @@
+.solicitud-flow {
+  --flow-color: #a82035;
+  margin: 12px 0;
+  padding: 14px 16px;
+  border: 1px solid #e7e9ee;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.solicitud-flow-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 16px;
+  color: #263247;
+  font-size: 13px;
+}
+
+.solicitud-flow-current {
+  padding: 4px 9px;
+  border-radius: 999px;
+  color: var(--flow-color);
+  background: #fff0f2;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.solicitud-flow-track {
+  position: relative;
+}
+
+.solicitud-flow-rail,
+.solicitud-flow-progress {
+  position: absolute;
+  z-index: 0;
+  top: 11px;
+  left: 12.5%;
+  height: 3px;
+  border-radius: 99px;
+}
+
+.solicitud-flow-rail {
+  right: 12.5%;
+  background: #e5e7eb;
+}
+
+.solicitud-flow-progress {
+  width: var(--flow-progress);
+  background: var(--flow-color);
+  transition: width 700ms cubic-bezier(.2,.75,.25,1);
+}
+
+.solicitud-flow-steps {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.solicitud-flow-step {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: #8a93a3;
+  font-size: 11px;
+  text-align: center;
+}
+
+.solicitud-flow-node {
+  display: grid;
+  width: 25px;
+  height: 25px;
+  place-items: center;
+  border: 2px solid #d6dbe4;
+  border-radius: 50%;
+  background: #fff;
+  color: #7a8494;
+  font-size: 11px;
+  font-weight: 700;
+  transition: color 350ms ease, background 350ms ease, border-color 350ms ease, transform 350ms ease;
+}
+
+.solicitud-flow-step.is-complete,
+.solicitud-flow-step.is-current {
+  color: #374151;
+  font-weight: 650;
+}
+
+.solicitud-flow-step.is-complete .solicitud-flow-node {
+  border-color: var(--flow-color);
+  background: var(--flow-color);
+  color: #fff;
+}
+
+.solicitud-flow-step.is-current .solicitud-flow-node {
+  border-color: var(--flow-color);
+  color: var(--flow-color);
+  transform: scale(1.06);
+  animation: solicitud-flow-pulse 1.7s ease-in-out infinite;
+}
+
+.solicitud-flow-step.is-current.is-complete .solicitud-flow-node {
+  background: var(--flow-color);
+  color: #fff;
+}
+
+.solicitud-flow-caption {
+  margin: 12px 0 0;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.solicitud-flow-compact {
+  margin: 8px 0 0;
+  padding: 9px 10px;
+}
+
+.solicitud-flow-compact .solicitud-flow-heading {
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+
+.solicitud-flow-compact .solicitud-flow-rail,
+.solicitud-flow-compact .solicitud-flow-progress {
+  top: 9px;
+}
+
+.solicitud-flow-compact .solicitud-flow-node {
+  width: 21px;
+  height: 21px;
+  font-size: 10px;
+}
+
+.solicitud-flow-compact .solicitud-flow-label {
+  font-size: 10px;
+}
+
+.solicitud-flow-terminal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: #991b1b;
+  background: #fff7f7;
+  font-size: 12px;
+}
+
+@keyframes solicitud-flow-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(168, 32, 53, .22); }
+  50% { box-shadow: 0 0 0 6px rgba(168, 32, 53, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .solicitud-flow-progress,
+  .solicitud-flow-node {
+    transition: none;
+  }
+  .solicitud-flow-step.is-current .solicitud-flow-node {
+    animation: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .solicitud-flow,
+  .solicitud-flow-compact {
+    padding: 10px 8px;
+  }
+  .solicitud-flow-step {
+    font-size: 10px;
+  }
+}

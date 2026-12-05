@@ -96,6 +96,7 @@ export default function StockInventario({ usuario, onCambiarModulo, onLogout }) 
       return (
         <div className="stock-cell-box cell-sin-existencia">
           <span className="stock-cell-cant">0</span>
+          <span className="stock-cell-sub">{(celda.volumenMl || 0).toLocaleString('es-MX')} ml</span>
           <span className="stock-cell-tag-danger">Sin existencias</span>
         </div>
       );
@@ -104,14 +105,16 @@ export default function StockInventario({ usuario, onCambiarModulo, onLogout }) 
       return (
         <div className="stock-cell-box cell-bajo-minimo">
           <span className="stock-cell-cant">{celda.cant}</span>
-          <span className="stock-cell-sub">mín. {celda.min}</span>
+          <span className="stock-cell-sub">{(celda.volumenMl || 0).toLocaleString('es-MX')} ml</span>
+          <span className="stock-cell-sub">mín. {celda.min} u · {(celda.stockMinimoMl || 0).toLocaleString('es-MX')} ml</span>
         </div>
       );
     }
     return (
       <div className="stock-cell-box cell-normal">
         <span className="stock-cell-cant">{celda.cant}</span>
-        <span className="stock-cell-sub">mín. {celda.min}</span>
+        <span className="stock-cell-sub">{(celda.volumenMl || 0).toLocaleString('es-MX')} ml</span>
+        <span className="stock-cell-sub">mín. {celda.min} u · {(celda.stockMinimoMl || 0).toLocaleString('es-MX')} ml</span>
       </div>
     );
   };
@@ -197,8 +200,8 @@ export default function StockInventario({ usuario, onCambiarModulo, onLogout }) 
                   <img src="/assets/iconos_dash/sangre.png" alt="Sangre" className="stock-kpi-icon-img" />
                 </span>
               </div>
-              <div className="stock-kpi-value">{kpis.unidadesDisponibles}</div>
-              <span className="stock-kpi-subtext">En {kpis.tiposConExistencia} tipos de sangre</span>
+              <div className="stock-kpi-value">{(kpis.volumenDisponibleMl || 0).toLocaleString('es-MX')} ml</div>
+              <span className="stock-kpi-subtext">{kpis.unidadesDisponibles} unidades · {kpis.tiposConExistencia} tipos de sangre</span>
             </div>
 
             {/* KPI 2: Bajo el mínimo */}
@@ -249,7 +252,7 @@ export default function StockInventario({ usuario, onCambiarModulo, onLogout }) 
               <div className="stock-card-header">
                 <div className="stock-card-title-group">
                   <h2 className="stock-card-title">Existencias por tipo de sangre</h2>
-                  <p className="stock-card-subtitle">Unidades disponibles y mínimo configurado por celda</p>
+                  <p className="stock-card-subtitle">Volumen, unidades disponibles y mínimo configurado por celda</p>
                 </div>
 
                 {/* Leyenda de colores */}
@@ -315,7 +318,7 @@ export default function StockInventario({ usuario, onCambiarModulo, onLogout }) 
                           <td className="cell-stock-val">{renderCeldaStock(row.concEritrocitario)}</td>
                           <td className="cell-stock-val">{renderCeldaStock(row.plasmaFresco)}</td>
                           <td className="cell-stock-val">{renderCeldaStock(row.plaquetas)}</td>
-                          <td className="cell-row-total">{row.total}</td>
+                          <td className="cell-row-total">{row.total}<br /><small>{(row.volumenMl || 0).toLocaleString('es-MX')} ml</small></td>
                         </tr>
                       ))
                     ) : (
@@ -335,11 +338,11 @@ export default function StockInventario({ usuario, onCambiarModulo, onLogout }) 
                     <tfoot>
                       <tr className="stock-matrix-tfoot-row">
                         <td className="tfoot-label">Total</td>
-                        <td className="tfoot-col-total">{totalesColumnas.sangreTotal}</td>
-                        <td className="tfoot-col-total">{totalesColumnas.concEritrocitario}</td>
-                        <td className="tfoot-col-total">{totalesColumnas.plasmaFresco}</td>
-                        <td className="tfoot-col-total">{totalesColumnas.plaquetas}</td>
-                        <td className="tfoot-gran-total">{totalesColumnas.granTotal}</td>
+                        <td className="tfoot-col-total">{totalesColumnas.sangreTotal}<br /><small>{(totalesColumnas.sangreTotalMl || 0).toLocaleString('es-MX')} ml</small></td>
+                        <td className="tfoot-col-total">{totalesColumnas.concEritrocitario}<br /><small>{(totalesColumnas.concEritrocitarioMl || 0).toLocaleString('es-MX')} ml</small></td>
+                        <td className="tfoot-col-total">{totalesColumnas.plasmaFresco}<br /><small>{(totalesColumnas.plasmaFrescoMl || 0).toLocaleString('es-MX')} ml</small></td>
+                        <td className="tfoot-col-total">{totalesColumnas.plaquetas}<br /><small>{(totalesColumnas.plaquetasMl || 0).toLocaleString('es-MX')} ml</small></td>
+                        <td className="tfoot-gran-total">{totalesColumnas.granTotal}<br /><small>{(totalesColumnas.granTotalMl || 0).toLocaleString('es-MX')} ml</small></td>
                       </tr>
                     </tfoot>
                   )}

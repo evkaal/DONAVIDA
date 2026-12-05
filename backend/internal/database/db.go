@@ -25,7 +25,7 @@ func getEnv(key, fallback string) string {
 // sin depender de librerías externas. Busca .env en el directorio
 // actual, en backend/ y en la raíz del proyecto. No sobrescribe
 // variables que ya estén definidas en el entorno (systemd, etc.).
-func loadDotEnv() {
+func LoadDotEnv() {
 	candidates := []string{".env", "../.env", "../../.env", "backend/.env"}
 	for _, path := range candidates {
 		f, err := os.Open(path)
@@ -54,7 +54,7 @@ func loadDotEnv() {
 }
 
 func InitDB() {
-	loadDotEnv()
+	LoadDotEnv()
 
 	// La conexión ahora sí usa las variables de entorno.
 	// En local se pueden definir en backend/.env o en la raíz.

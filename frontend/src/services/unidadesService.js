@@ -36,10 +36,13 @@ export const registrarSalida = async (unidadId, motivo) => {
 
 
 
-export const getUnidades = async (institucionId) => {
+export const getUnidades = async (institucionId, orden = 'recientes') => {
   try{
     const token = obtenerToken();
-    const q = institucionId ? `?institucion_id=${institucionId}` : '';
+    const params = new URLSearchParams();
+    if (institucionId) params.set('institucion_id', institucionId);
+    params.set('orden', orden);
+    const q = `?${params.toString()}`;
     const response = await api.get(`/unidades${q}`, {
       headers: {
         Authorization: `Bearer ${token}`

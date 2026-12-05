@@ -15,9 +15,9 @@ import (
 // Si no se define, se usan estos valores por defecto.
 func allowedOrigins() map[string]bool {
 	origins := map[string]bool{
-		"http://localhost:5173":      true,
-		"http://127.0.0.1:5173":      true,
-		"http://159.173.138.239":     true,
+		"http://localhost:5173":       true,
+		"http://127.0.0.1:5173":       true,
+		"http://159.173.138.239":      true,
 		"http://159.173.138.239:5173": true,
 		"http://159.173.138.239:8080": true,
 	}
@@ -131,11 +131,19 @@ func main() {
 			http.Error(w, "Método no permitido", http.StatusMethodNotAllowed)
 		}
 	})
+	mux.HandleFunc("/api/solicitudes/mias", handlers.GetMisSolicitudes)
+	mux.HandleFunc("/api/solicitudes/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/recibir") {
+			handlers.ConfirmarRecepcion(w, r)
+			return
+		}
+		http.NotFound(w, r)
+	})
 	mux.HandleFunc("/api/solicitudes/historico", handlers.GetHistorico)
 
 	// Solicitudes entrantes: GET lista, POST /{id}/aceptar|/rechazar responde
 	mux.HandleFunc("/api/solicitudes/entrantes", handlers.GetSolicitudesEntrantes)
-	mux.HandleFunc("/api/solicitudes/entrantes/", handlers.ResponderSolicitud)
+	mux.HandleFunc("/api/solicitudes/entrantes/", handlers.ResponderSolicitudFisica)
 
 	// Notificaciones: GET lista del usuario, PATCH /{id}/leida marca leída
 	mux.HandleFunc("/api/notificaciones", handlers.GetNotificaciones)

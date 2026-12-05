@@ -1,8 +1,8 @@
 package handlers
 
 import (
-	"donavida-backend/internal/database"
 	"database/sql"
+	"donavida-backend/internal/database"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -287,6 +287,8 @@ type UnidadResponse struct {
 	FechaCaducidad  string `json:"fechaCaducidad"`
 	Estado          string `json:"estado"`
 	Institucion     string `json:"institucion"`
+	VolumenML       int    `json:"volumenMl"`
+	FechaRegistro   string `json:"fechaRegistro"`
 }
 
 func GetUnidades(w http.ResponseWriter, r *http.Request) {
@@ -302,6 +304,10 @@ func GetUnidades(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, []UnidadResponse{})
 		return
 	}
+	orden := strings.ToLower(r.URL.Query().Get("orden"))
+	if orden != "caducidad" {
+		orden = "recientes"
+	}
 	rows, err := database.DB.Query(`
 		SELECT h.id,
 		       h.codigo_unidad,
@@ -310,15 +316,19 @@ func GetUnidades(w http.ResponseWriter, r *http.Request) {
 		       TO_CHAR(h.fecha_extraccion, 'YYYY-MM-DD') AS fecha_extraccion,
 		       TO_CHAR(h.fecha_caducidad, 'YYYY-MM-DD') AS fecha_caducidad,
 		       eh.nombre AS estado,
-		       i.nombre AS institucion
+		       i.nombre AS institucion,
+		       h.volumen_ml,
+		       TO_CHAR(h.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS fecha_registro
 		FROM hemocomponentes h
 		JOIN tipos_sangre ts ON h.tipo_sangre_id = ts.id
 		JOIN tipos_hemocomponente th ON h.tipo_hemocomponente_id = th.id
 		JOIN estados_hemocomponente eh ON h.estado_id = eh.id
 		JOIN instituciones i ON h.institucion_id = i.id
 		WHERE ($1 = 0 OR h.institucion_id = $1)
-		ORDER BY h.fecha_caducidad ASC, h.codigo_unidad ASC
-	`, instID)
+		ORDER BY CASE WHEN $2 = 'caducidad' THEN h.fecha_caducidad END ASC NULLS LAST,
+		         CASE WHEN $2 = 'recientes' THEN h.created_at END DESC NULLS LAST,
+		         h.codigo_unidad ASC
+	`, instID, orden)
 	if err != nil {
 		log.Printf("Error al consultar unidades: %v", err)
 		http.Error(w, "Error al obtener unidades", http.StatusInternalServerError)
@@ -329,7 +339,7 @@ func GetUnidades(w http.ResponseWriter, r *http.Request) {
 	unidades := []UnidadResponse{}
 	for rows.Next() {
 		var u UnidadResponse
-		if err := rows.Scan(&u.ID, &u.Folio, &u.Tipo, &u.Hemocomponente, &u.FechaExtraccion, &u.FechaCaducidad, &u.Estado, &u.Institucion); err != nil {
+		if err := rows.Scan(&u.ID, &u.Folio, &u.Tipo, &u.Hemocomponente, &u.FechaExtraccion, &u.FechaCaducidad, &u.Estado, &u.Institucion, &u.VolumenML, &u.FechaRegistro); err != nil {
 			continue
 		}
 		unidades = append(unidades, u)
@@ -357,11 +367,13 @@ func GetUnidades(w http.ResponseWriter, r *http.Request) {
 // Sin institución (instID -1) no se cuenta nada: los conteos quedan en 0,
 // igual que el resto de KPIs del Dashboard para ese caso.
 type celdaCritica struct {
-	Tipo   string
-	Col    string // sangreTotal | concEritrocitario | plasmaFresco | plaquetas
-	Cant   int
-	Min    int
-	Estado string // "normal" | "bajo" | "sin_existencia"
+	Tipo      string
+	Col       string // sangreTotal | concEritrocitario | plasmaFresco | plaquetas
+	Cant      int
+	VolumenML int
+	MinimoML  int
+	Min       int
+	Estado    string // "normal" | "bajo" | "sin_existencia"
 }
 
 var columnasStock = []string{"sangreTotal", "concEritrocitario", "plasmaFresco", "plaquetas"}
@@ -406,17 +418,21 @@ func celdasCriticas(instID int) ([]celdaCritica, int, int, error) {
 	// 2. Umbrales: si hay institución, los suyos; si no, el mínimo entre
 	// todas las instituciones para esa celda (5 por defecto si no hay fila).
 	umbrales := map[string]int{} // "tipoID:hemoID" -> min
+	umbralesML := map[string]int{}
 	urows, err := database.DB.Query(`
-		SELECT tipo_sangre_id, tipo_hemocomponente_id, MIN(stock_minimo)
-		FROM umbrales_stock
-		WHERE ($1 = 0 OR institucion_id = $1)
-		GROUP BY tipo_sangre_id, tipo_hemocomponente_id
+		SELECT us.tipo_sangre_id, us.tipo_hemocomponente_id, MIN(us.stock_minimo),
+		       MIN(us.stock_minimo * COALESCE(th.volumen_ml, 0))
+		FROM umbrales_stock us
+		JOIN tipos_hemocomponente th ON th.id = us.tipo_hemocomponente_id
+		WHERE ($1 = 0 OR us.institucion_id = $1)
+		GROUP BY us.tipo_sangre_id, us.tipo_hemocomponente_id
 	`, instID)
 	if err == nil {
 		for urows.Next() {
-			var tsID, thID, min int
-			if err := urows.Scan(&tsID, &thID, &min); err == nil {
+			var tsID, thID, min, minML int
+			if err := urows.Scan(&tsID, &thID, &min, &minML); err == nil {
 				umbrales[fmt.Sprintf("%d:%d", tsID, thID)] = min
+				umbralesML[fmt.Sprintf("%d:%d", tsID, thID)] = minML
 			}
 		}
 		urows.Close()
@@ -427,7 +443,8 @@ func celdasCriticas(instID int) ([]celdaCritica, int, int, error) {
 	// sumando en la columna de la matriz (columnaHemo).
 	crows, err := database.DB.Query(`
 		SELECT ts.grupo_abo || ts.factor_rh AS tipo, th.id AS hemo_id, th.componente,
-		       COUNT(h.id) AS cantidad
+		       COUNT(h.id) AS cantidad, COALESCE(SUM(h.volumen_ml), 0) AS volumen_ml,
+		       COALESCE(th.volumen_ml, 0) AS volumen_base
 		FROM tipos_sangre ts
 		CROSS JOIN tipos_hemocomponente th
 		LEFT JOIN hemocomponentes h
@@ -435,7 +452,7 @@ func celdasCriticas(instID int) ([]celdaCritica, int, int, error) {
 		 AND h.tipo_hemocomponente_id = th.id
 		 AND ($1 = 0 OR h.institucion_id = $1)
 		 AND EXISTS (SELECT 1 FROM estados_hemocomponente eh WHERE eh.id = h.estado_id AND eh.nombre ILIKE 'disponible')
-		GROUP BY ts.grupo_abo, ts.factor_rh, th.id, th.componente
+		GROUP BY ts.grupo_abo, ts.factor_rh, th.id, th.componente, th.volumen_ml
 	`, instID)
 	if err != nil {
 		return nil, 0, 0, err
@@ -443,9 +460,9 @@ func celdasCriticas(instID int) ([]celdaCritica, int, int, error) {
 	defer crows.Close()
 	for crows.Next() {
 		var tipo string
-		var hemoID, cantidad int
+		var hemoID, cantidad, volumenML, volumenBase int
 		var componente string
-		if err := crows.Scan(&tipo, &hemoID, &componente, &cantidad); err != nil {
+		if err := crows.Scan(&tipo, &hemoID, &componente, &cantidad, &volumenML, &volumenBase); err != nil {
 			continue
 		}
 		col := columnaHemo(componente)
@@ -457,18 +474,25 @@ func celdasCriticas(instID int) ([]celdaCritica, int, int, error) {
 			continue
 		}
 		celda.Cant += cantidad
+		celda.VolumenML += volumenML
 		// Mínimo de la celda: el menor entre las filas de umbral de los
 		// tipos de hemocomponente que caen en esta columna (si alguno
 		// tiene fila; si ninguno, queda el 5 por defecto).
 		if tsID, ok := tipoIDs[tipo]; ok {
 			clave := fmt.Sprintf("%d:%d", tsID, hemoID)
-			if m, ok2 := umbrales[clave]; ok2 {
-				claveCelda := tipo + ":" + col
-				if !minFijado[claveCelda] || m < celda.Min {
-					celda.Min = m
-					minFijado[claveCelda] = true
-				}
+			claveCelda := tipo + ":" + col
+			min, minML := 5, 5*volumenBase
+			if m, exists := umbrales[clave]; exists {
+				min = m
+				minML = umbralesML[clave]
 			}
+			if !minFijado[claveCelda] || min < celda.Min {
+				celda.Min = min
+			}
+			if minML > 0 && (!minFijado[claveCelda] || minML < celda.MinimoML) {
+				celda.MinimoML = minML
+			}
+			minFijado[claveCelda] = true
 		}
 	}
 	if err := crows.Err(); err != nil {
@@ -485,7 +509,7 @@ func celdasCriticas(instID int) ([]celdaCritica, int, int, error) {
 			case celda.Cant == 0:
 				celda.Estado = "sin_existencia"
 				sinExistencias++
-			case celda.Cant <= celda.Min:
+			case celda.Cant <= celda.Min || (celda.MinimoML > 0 && celda.VolumenML <= celda.MinimoML):
 				celda.Estado = "bajo"
 				bajo++
 			default:
@@ -502,9 +526,11 @@ func celdasCriticas(instID int) ([]celdaCritica, int, int, error) {
 // ---------------------------------------------------------------------------
 
 type celdaStock struct {
-	Cant   int    `json:"cant"`
-	Min    int    `json:"min"`
-	Estado string `json:"estado"`
+	Cant      int    `json:"cant"`
+	VolumenML int    `json:"volumenMl"`
+	Min       int    `json:"min"`
+	MinimoML  int    `json:"stockMinimoMl"`
+	Estado    string `json:"estado"`
 }
 
 type filaMatriz struct {
@@ -514,6 +540,7 @@ type filaMatriz struct {
 	PlasmaFresco      celdaStock `json:"plasmaFresco"`
 	Plaquetas         celdaStock `json:"plaquetas"`
 	Total             int        `json:"total"`
+	VolumenML         int        `json:"volumenMl"`
 }
 
 type alertaStock struct {
@@ -572,6 +599,7 @@ func GetStock(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"kpis": map[string]interface{}{
 				"unidadesDisponibles":   0,
+				"volumenDisponibleMl":   0,
 				"tiposConExistencia":    0,
 				"bajoMinimo":            0,
 				"totalCombinaciones":    len(ordenTiposSangre) * 4,
@@ -581,7 +609,7 @@ func GetStock(w http.ResponseWriter, r *http.Request) {
 				"diasCaducidad":         diasCaducidadStock,
 			},
 			"matriz":          []filaMatriz{},
-			"totalesColumnas": map[string]int{"sangreTotal": 0, "concEritrocitario": 0, "plasmaFresco": 0, "plaquetas": 0, "granTotal": 0},
+			"totalesColumnas": map[string]int{"sangreTotal": 0, "concEritrocitario": 0, "plasmaFresco": 0, "plaquetas": 0, "granTotal": 0, "sangreTotalMl": 0, "concEritrocitarioMl": 0, "plasmaFrescoMl": 0, "plaquetasMl": 0, "granTotalMl": 0},
 			"alertas":         []alertaStock{},
 			"proximasCaducar": []unidadCaducar{},
 		})
@@ -595,12 +623,13 @@ func GetStock(w http.ResponseWriter, r *http.Request) {
 	// Antes este KPI era la suma de la matriz, así que las unidades
 	// guardadas con un tipo no mapeable no se contaban en ningún lado.
 	totalDisponibles := 0
+	totalVolumenML := 0
 	if err := database.DB.QueryRow(`
-		SELECT COUNT(h.id)
+		SELECT COUNT(h.id), COALESCE(SUM(h.volumen_ml), 0)
 		FROM hemocomponentes h
 		JOIN estados_hemocomponente eh ON h.estado_id = eh.id AND eh.nombre ILIKE 'disponible'
 		WHERE ($1 = 0 OR h.institucion_id = $1)
-	`, instID).Scan(&totalDisponibles); err != nil {
+	`, instID).Scan(&totalDisponibles, &totalVolumenML); err != nil {
 		log.Printf("Error al contar unidades disponibles: %v", err)
 	}
 
@@ -621,7 +650,7 @@ func GetStock(w http.ResponseWriter, r *http.Request) {
 
 	// 4. Matriz 8 x 4 + KPIs + alertas de stock.
 	matriz := []filaMatriz{}
-	totales := map[string]int{"sangreTotal": 0, "concEritrocitario": 0, "plasmaFresco": 0, "plaquetas": 0, "granTotal": 0}
+	totales := map[string]int{"sangreTotal": 0, "concEritrocitario": 0, "plasmaFresco": 0, "plaquetas": 0, "granTotal": 0, "sangreTotalMl": 0, "concEritrocitarioMl": 0, "plasmaFrescoMl": 0, "plaquetasMl": 0, "granTotalMl": 0}
 	var tiposConExistencia int
 	var detalleSin []string
 	alertas := []alertaStock{}
@@ -637,10 +666,13 @@ func GetStock(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, col := range columnasStock {
 			c := celdaPorClave[tipo+":"+col]
-			*celdas[col] = celdaStock{Cant: c.Cant, Min: c.Min, Estado: c.Estado}
+			*celdas[col] = celdaStock{Cant: c.Cant, VolumenML: c.VolumenML, Min: c.Min, MinimoML: c.MinimoML, Estado: c.Estado}
 			fila.Total += c.Cant
+			fila.VolumenML += c.VolumenML
 			totales[col] += c.Cant
 			totales["granTotal"] += c.Cant
+			totales[col+"Ml"] += c.VolumenML
+			totales["granTotalMl"] += c.VolumenML
 			if c.Cant > 0 {
 				tiposConStock[tipo] = true
 			}
@@ -717,6 +749,7 @@ func GetStock(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"kpis": map[string]interface{}{
 			"unidadesDisponibles":   totalDisponibles,
+			"volumenDisponibleMl":   totalVolumenML,
 			"tiposConExistencia":    tiposConExistencia,
 			"bajoMinimo":            bajoMinimo,
 			"totalCombinaciones":    len(ordenTiposSangre) * len(columnasStock),
@@ -727,11 +760,16 @@ func GetStock(w http.ResponseWriter, r *http.Request) {
 		},
 		"matriz": matriz,
 		"totalesColumnas": map[string]int{
-			"sangreTotal":       totales["sangreTotal"],
-			"concEritrocitario": totales["concEritrocitario"],
-			"plasmaFresco":      totales["plasmaFresco"],
-			"plaquetas":         totales["plaquetas"],
-			"granTotal":         totales["granTotal"],
+			"sangreTotal":         totales["sangreTotal"],
+			"concEritrocitario":   totales["concEritrocitario"],
+			"plasmaFresco":        totales["plasmaFresco"],
+			"plaquetas":           totales["plaquetas"],
+			"granTotal":           totales["granTotal"],
+			"sangreTotalMl":       totales["sangreTotalMl"],
+			"concEritrocitarioMl": totales["concEritrocitarioMl"],
+			"plasmaFrescoMl":      totales["plasmaFrescoMl"],
+			"plaquetasMl":         totales["plaquetasMl"],
+			"granTotalMl":         totales["granTotalMl"],
 		},
 		"alertas":         alertas,
 		"proximasCaducar": proximas,
@@ -764,10 +802,11 @@ type solicitudUnidadInput struct {
 }
 
 type crearSolicitudInput struct {
-	InstitucionID int                    `json:"institucion_id"`
-	Prioridad     string                 `json:"prioridad"`
-	Motivo        string                 `json:"motivo"`
-	Unidades      []solicitudUnidadInput `json:"unidades"`
+	InstitucionID          int                    `json:"institucion_id"`
+	InstitucionReceptoraID int                    `json:"institucion_receptora_id"`
+	Prioridad              string                 `json:"prioridad"`
+	Motivo                 string                 `json:"motivo"`
+	Unidades               []solicitudUnidadInput `json:"unidades"`
 }
 
 func CrearSolicitud(w http.ResponseWriter, r *http.Request) {
@@ -801,6 +840,15 @@ func CrearSolicitud(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		institucionID = *sesion.InstitucionID
+	}
+	if input.InstitucionReceptoraID <= 0 || input.InstitucionReceptoraID == institucionID {
+		http.Error(w, "Selecciona una institución receptora distinta a la solicitante.", http.StatusBadRequest)
+		return
+	}
+	var receptoraActiva bool
+	if err := database.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM instituciones WHERE id = $1 AND activo = true)`, input.InstitucionReceptoraID).Scan(&receptoraActiva); err != nil || !receptoraActiva {
+		http.Error(w, "La institución receptora no existe o está inactiva.", http.StatusBadRequest)
+		return
 	}
 	if len(input.Unidades) == 0 {
 		http.Error(w, "La solicitud debe incluir al menos una unidad", http.StatusBadRequest)
@@ -841,9 +889,9 @@ func CrearSolicitud(w http.ResponseWriter, r *http.Request) {
 	var solicitudID int
 	err = tx.QueryRow(`
 		INSERT INTO solicitudes_emergencia
-		  (institucion_solicitante_id, usuario_solicitante_id, prioridad_id, estado_id, motivo)
-		VALUES ($1, $2, $3, $4, $5) RETURNING id
-	`, institucionID, usuarioID, prioridadID, estadoID, input.Motivo).Scan(&solicitudID)
+		  (institucion_solicitante_id, usuario_solicitante_id, prioridad_id, estado_id, motivo, institucion_receptora_id)
+		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id
+	`, institucionID, usuarioID, prioridadID, estadoID, input.Motivo, input.InstitucionReceptoraID).Scan(&solicitudID)
 	if err != nil {
 		log.Printf("Error al crear solicitud: %v", err)
 		http.Error(w, "Error al crear la solicitud: "+err.Error(), http.StatusInternalServerError)
@@ -874,6 +922,13 @@ func CrearSolicitud(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var nombreReceptora string
+	_ = tx.QueryRow(`SELECT nombre FROM instituciones WHERE id=$1`, input.InstitucionReceptoraID).Scan(&nombreReceptora)
+	if err := notificarInstitucionTx(tx, "solicitud_nueva", "Nueva solicitud interhospitalaria pendiente", input.InstitucionReceptoraID, solicitudID, fmt.Sprintf("Nueva solicitud SOL-%04d de %s pendiente de atender", solicitudID, nombreReceptora)); err != nil {
+		log.Printf("Error al notificar la nueva solicitud %d: %v", solicitudID, err)
+		http.Error(w, "No se pudo notificar la institución receptora", http.StatusInternalServerError)
+		return
+	}
 
 	if err := tx.Commit(); err != nil {
 		http.Error(w, "Error al confirmar la solicitud", http.StatusInternalServerError)
@@ -898,13 +953,13 @@ type unidadEntrante struct {
 }
 
 type solicitudEntrante struct {
-	ID         string           `json:"id"`
-	Institucion string          `json:"institucion"`
-	Solicitante string          `json:"solicitante"`
-	Telefono   string           `json:"telefono"`
-	Prioridad  string           `json:"prioridad"`
-	Motivo     string           `json:"motivo"`
-	Estado     string           `json:"estado"`
+	ID          string `json:"id"`
+	Institucion string `json:"institucion"`
+	Solicitante string `json:"solicitante"`
+	Telefono    string `json:"telefono"`
+	Prioridad   string `json:"prioridad"`
+	Motivo      string `json:"motivo"`
+	Estado      string `json:"estado"`
 	// Institución que atendió la solicitud (desde usuario_responde_id).
 	// Vacío mientras sigue pendiente o si se atendió antes de la
 	// migración 000003.
@@ -913,11 +968,11 @@ type solicitudEntrante struct {
 	// Pendiente para que otra institución con stock sí pueda atenderla,
 	// pero para la institución que la ve, su stock del tipo solicitado
 	// es menor a 5 y no debería aceptarla.
-	RechazoAutomatico bool   `json:"rechazoAutomatico"`
-	MotivoRechazo     string `json:"motivoRechazo,omitempty"`
-	FechaSolicitud    string `json:"fechaSolicitud"`
-	FechaCompleta     string `json:"fechaCompleta"`
-	TotalUnidades     int    `json:"totalUnidades"`
+	RechazoAutomatico bool             `json:"rechazoAutomatico"`
+	MotivoRechazo     string           `json:"motivoRechazo,omitempty"`
+	FechaSolicitud    string           `json:"fechaSolicitud"`
+	FechaCompleta     string           `json:"fechaCompleta"`
+	TotalUnidades     int              `json:"totalUnidades"`
 	Unidades          []unidadEntrante `json:"unidades"`
 }
 
@@ -1030,8 +1085,8 @@ func GetSolicitudesEntrantes(w http.ResponseWriter, r *http.Request) {
 		       LOWER(np.nombre) AS prioridad, COALESCE(s.motivo, '') AS motivo,
 		       LOWER(es.nombre) AS estado,
 		       COALESCE(ir.nombre, '') AS atendida_por,
-		       TO_CHAR(s.fecha_solicitud, 'DD Mon · HH24:MI') AS fecha_solicitud,
-		       TO_CHAR(s.fecha_solicitud, 'DD Mon YYYY · HH24:MI') AS fecha_completa
+		       TO_CHAR(s.fecha_solicitud AT TIME ZONE 'America/Mexico_City', 'DD/MM/YYYY HH24:MI') AS fecha_solicitud,
+		       TO_CHAR(s.fecha_solicitud AT TIME ZONE 'America/Mexico_City', 'DD/MM/YYYY HH24:MI') AS fecha_completa
 		FROM solicitudes_emergencia s
 		JOIN instituciones i ON s.institucion_solicitante_id = i.id
 		JOIN usuarios u ON s.usuario_solicitante_id = u.id
@@ -1039,7 +1094,8 @@ func GetSolicitudesEntrantes(w http.ResponseWriter, r *http.Request) {
 		JOIN estados_solicitud es ON s.estado_id = es.id
 		LEFT JOIN usuarios ur ON s.usuario_responde_id = ur.id
 		LEFT JOIN instituciones ir ON ur.institucion_id = ir.id
-		WHERE ($1 = 0 OR s.institucion_solicitante_id <> $1)
+		WHERE ($1 = 0 OR (s.institucion_solicitante_id <> $1
+		  AND (s.institucion_receptora_id = $1 OR s.institucion_receptora_id IS NULL)))
 		ORDER BY s.fecha_solicitud DESC
 	`, instID)
 	if err != nil {
@@ -1086,17 +1142,13 @@ func GetSolicitudesEntrantes(w http.ResponseWriter, r *http.Request) {
 		}
 		drows.Close()
 
-		// Rechazo automático POR INSTITUCIÓN: si la solicitud sigue
-		// pendiente y de algún tipo solicitado tenemos menos de 5
-		// unidades, esta institución no debería aceptarla. La solicitud
-		// SIGUE pendiente globalmente: otra institución con stock sí
-		// puede atenderla. El admin general (instID 0) no atiende
-		// solicitudes, así que no se le marca.
+		// Una institución no puede aceptar si no alcanza la cantidad
+		// solicitada; los mínimos de stock no bloquean el despacho físico.
 		if s.Estado == "pendiente" && instID > 0 {
 			for _, u := range s.Unidades {
-				if u.Disponibles < 5 {
+				if u.Disponibles < u.Cantidad {
 					s.RechazoAutomatico = true
-					s.MotivoRechazo = fmt.Sprintf("Tu stock de %s %s es menor a 5 (disponibles: %d).", u.Tipo, nombreHemoParaMensaje(u.Hemocomponente), u.Disponibles)
+					s.MotivoRechazo = fmt.Sprintf("No hay suficientes unidades de %s %s (disponibles: %d, solicitadas: %d).", u.Tipo, nombreHemoParaMensaje(u.Hemocomponente), u.Disponibles, u.Cantidad)
 					break
 				}
 			}
@@ -1428,10 +1480,10 @@ func GetHistorico(w http.ResponseWriter, r *http.Request) {
 		SELECT s.id, i.nombre AS institucion,
 		       LOWER(np.nombre) AS prioridad,
 		       COALESCE(SUM(sd.cantidad), 0) AS unidades,
-		       TO_CHAR(s.fecha_solicitud, 'DD Mon · HH24:MI') AS solicitada,
-		       COALESCE(TO_CHAR(s.fecha_cierre, 'DD Mon · HH24:MI'), '') AS cerrada,
+		       TO_CHAR(s.fecha_solicitud AT TIME ZONE 'America/Mexico_City', 'DD/MM/YYYY HH24:MI') AS solicitada,
+		       COALESCE(TO_CHAR(s.fecha_cierre AT TIME ZONE 'America/Mexico_City', 'DD/MM/YYYY HH24:MI'), '') AS cerrada,
 		       LOWER(es.nombre) AS estado,
-		       TO_CHAR(s.fecha_solicitud, 'YYYY-MM-DD') AS fecha_iso,
+		       TO_CHAR(s.fecha_solicitud AT TIME ZONE 'America/Mexico_City', 'YYYY-MM-DD') AS fecha_iso,
 		       CASE
 		         WHEN $1 <> 0 AND s.institucion_solicitante_id = $1 THEN 'enviada'
 		         WHEN $1 <> 0 THEN 'recibida'
@@ -1491,10 +1543,38 @@ func GetHistorico(w http.ResponseWriter, r *http.Request) {
 		}
 		solicitudes = append(solicitudes, s)
 	}
+	type movimiento struct {
+		Solicitud      string `json:"solicitud"`
+		Folio          string `json:"folio"`
+		Institucion    string `json:"institucion"`
+		Tipo           string `json:"tipo"`
+		Hemocomponente string `json:"hemocomponente"`
+		VolumenML      int    `json:"volumenMl"`
+		Fecha          string `json:"fecha"`
+	}
+	movimientos := []movimiento{}
+	mrows, merr := database.DB.Query(`
+		SELECT m.solicitud_id,h.codigo_unidad,i.nombre,m.tipo_movimiento,th.componente,h.volumen_ml,
+		TO_CHAR(m.created_at AT TIME ZONE 'America/Mexico_City','DD/MM/YYYY HH24:MI')
+		FROM movimientos_inventario m JOIN hemocomponentes h ON h.id=m.hemocomponente_id
+		JOIN instituciones i ON i.id=m.institucion_id JOIN tipos_hemocomponente th ON th.id=h.tipo_hemocomponente_id
+		WHERE ($1=0 OR m.institucion_id=$1) ORDER BY m.created_at DESC LIMIT 100`, instID)
+	if merr == nil {
+		defer mrows.Close()
+		for mrows.Next() {
+			var x movimiento
+			var solicitudID int
+			if mrows.Scan(&solicitudID, &x.Folio, &x.Institucion, &x.Tipo, &x.Hemocomponente, &x.VolumenML, &x.Fecha) == nil {
+				x.Solicitud = fmt.Sprintf("SOL-%04d", solicitudID)
+				movimientos = append(movimientos, x)
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"total":       len(solicitudes),
 		"conteos":     conteos,
 		"solicitudes": solicitudes,
+		"movimientos": movimientos,
 	})
 }
 

@@ -19,6 +19,16 @@ export const responderSolicitud = async (id, accion) => {
   return response.data;
 };
 
+export const obtenerMisSolicitudes = async () => {
+  const response = await api.get('/solicitudes/mias');
+  return Array.isArray(response.data) ? response.data : [];
+};
+
+export const confirmarRecepcion = async (id) => {
+  const response = await api.post(`/solicitudes/${id}/recibir`);
+  return response.data;
+};
+
 export const obtenerHistorico = async (institucionId, filtros = {}) => {
   // Lanza el error para que el componente muestre el fallo en vez de
   // un estado vacío que parece "no hay solicitudes".

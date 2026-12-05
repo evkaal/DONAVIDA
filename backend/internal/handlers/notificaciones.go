@@ -93,9 +93,9 @@ func GetNotificaciones(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := database.DB.Query(`
 		SELECT n.id, a.mensaje, n.leida,
-		       TO_CHAR(a.created_at, 'DD Mon · HH24:MI') AS fecha,
+		       TO_CHAR(a.created_at AT TIME ZONE 'America/Mexico_City', 'DD/MM/YYYY HH24:MI') AS fecha,
 		       a.solicitud_id, ta.nombre AS tipo_alerta,
-		       (DATE(a.created_at) = CURRENT_DATE) AS es_hoy
+		       ((a.created_at AT TIME ZONE 'America/Mexico_City')::date = (CURRENT_TIMESTAMP AT TIME ZONE 'America/Mexico_City')::date) AS es_hoy
 		FROM notificaciones n
 		JOIN alertas a ON n.alerta_id = a.id
 		JOIN tipos_alerta ta ON ta.id = a.tipo_alerta_id

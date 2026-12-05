@@ -66,6 +66,7 @@ export default function Historico({ usuario, onCambiarModulo, onLogout }) {
   const [filtroFecha, setFiltroFecha] = useState('todas');
 
   const [solicitudes, setSolicitudes] = useState([]);
+  const [movimientos, setMovimientos] = useState([]);
   const [errorCarga, setErrorCarga] = useState('');
 
   const usuarioSesion = usuario || obtenerUsuarioSesion();
@@ -89,6 +90,7 @@ export default function Historico({ usuario, onCambiarModulo, onLogout }) {
         const data = await obtenerHistorico(esAdminGeneral ? 0 : institucionIdSesion);
         const lista = Array.isArray(data?.solicitudes) ? data.solicitudes : [];
         setSolicitudes(lista);
+        setMovimientos(Array.isArray(data?.movimientos) ? data.movimientos : []);
         if (data?.conteos) setConteos(data.conteos);
       } catch (err) {
         console.error("Error al cargar el histórico:", err);
@@ -112,22 +114,26 @@ export default function Historico({ usuario, onCambiarModulo, onLogout }) {
   // El filtro de fecha usa item.fecha (YYYY-MM-DD, que devuelve el backend).
   const enRangoFecha = (item) => {
     if (filtroFecha === 'todas' || !item.fecha) return true;
-    const f = new Date(`${item.fecha}T00:00:00`);
-    if (isNaN(f.getTime())) return true;
-    const hoy = new Date();
-    hoy.setHours(0, 0, 0, 0);
+    const [year, month, day] = item.fecha.split('-').map(Number);
+    if (!year || !month || !day) return true;
+    const f = Date.UTC(year, month - 1, day);
+    const hoyMexicoPartes = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Mexico_City', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date()).reduce((partes, parte) => ({ ...partes, [parte.type]: parte.value }), {});
+    const hoy = new Date(Date.UTC(Number(hoyMexicoPartes.year), Number(hoyMexicoPartes.month) - 1, Number(hoyMexicoPartes.day)));
+    const hoyUtc = hoy.getTime();
     switch (filtroFecha) {
       case 'ultimos_30': {
         const hace30 = new Date(hoy);
-        hace30.setDate(hoy.getDate() - 29);
-        return f >= hace30 && f <= hoy;
+        hace30.setUTCDate(hace30.getUTCDate() - 29);
+        return f >= hace30.getTime() && f <= hoyUtc;
       }
       case 'mes_actual':
-        return f >= new Date(hoy.getFullYear(), hoy.getMonth(), 1) && f <= hoy;
+        return f >= Date.UTC(hoy.getUTCFullYear(), hoy.getUTCMonth(), 1) && f <= hoyUtc;
       case 'mes_anterior':
-        return f >= new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1) && f <= new Date(hoy.getFullYear(), hoy.getMonth(), 0);
+        return f >= Date.UTC(hoy.getUTCFullYear(), hoy.getUTCMonth() - 1, 1) && f <= Date.UTC(hoy.getUTCFullYear(), hoy.getUTCMonth(), 0);
       case 'ano_actual':
-        return f >= new Date(hoy.getFullYear(), 0, 1) && f <= hoy;
+        return f >= Date.UTC(hoy.getUTCFullYear(), 0, 1) && f <= hoyUtc;
       default:
         return true;
     }
@@ -225,7 +231,8 @@ export default function Historico({ usuario, onCambiarModulo, onLogout }) {
     const e = (estado || '').toLowerCase().trim();
     const mapa = {
       pendiente: ['estado-pendiente', 'dot-pendiente', 'Pendiente'],
-      aceptada: ['estado-aceptada', 'dot-aceptada', 'Aceptada'],
+	  en_envio: ['estado-aceptada', 'dot-aceptada', 'En envío'],
+	  recibida: ['estado-completada', 'dot-completada', 'Recibida'],
       completada: ['estado-completada', 'dot-completada', 'Completada'],
       rechazada: ['estado-rechazada', 'dot-rechazada', 'Rechazada'],
       cancelada: ['estado-cancelada', 'dot-cancelada', 'Cancelada'],
@@ -277,6 +284,16 @@ export default function Historico({ usuario, onCambiarModulo, onLogout }) {
               <strong>Error al cargar el histórico:</strong> {String(errorCarga)}
             </div>
           )}
+
+          {movimientos.length > 0 && <section className="hist-table-card" style={{ marginBottom: 20, padding: 18 }}>
+            <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>Movimientos de transferencia</h2>
+            <div style={{ overflowX: 'auto' }}><table className="hist-table">
+              <thead><tr><th>MOVIMIENTO</th><th>SOLICITUD</th><th>UNIDAD</th><th>INSTITUCIÓN</th><th>HEMOCOMPONENTE</th><th>VOLUMEN</th><th>FECHA</th></tr></thead>
+              <tbody>{movimientos.map((m, idx) => <tr key={`${m.solicitud}-${m.folio}-${m.tipo}-${idx}`}>
+                <td>{m.tipo === 'transferencia_salida' ? 'Salida por transferencia' : 'Transferencia recibida'}</td><td>{m.solicitud}</td><td>{m.folio}</td><td>{m.institucion}</td><td>{m.hemocomponente}</td><td>{Number(m.volumenMl).toLocaleString('es-MX')} ml</td><td>{m.fecha}</td>
+              </tr>)}</tbody>
+            </table></div>
+          </section>}
 
           {/* TARJETA PRINCIPAL: PESTAÑAS, FILTROS Y TABLA*/}
           <section className="hist-table-card">
@@ -353,8 +370,8 @@ export default function Historico({ usuario, onCambiarModulo, onLogout }) {
                   >
                     <option value="todos">Estado: Todos</option>
                     <option value="pendiente">Pendiente</option>
-                    <option value="aceptada">Aceptada</option>
-                    <option value="completada">Completada</option>
+                    <option value="en_envio">En envío</option>
+                    <option value="recibida">Recibida</option>
                     <option value="rechazada">Rechazada</option>
                     <option value="cancelada">Cancelada</option>
                   </select>
